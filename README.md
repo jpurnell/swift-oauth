@@ -91,6 +91,9 @@ introspection (RFC 7662), revocation (RFC 7009), dynamic registration (RFC 7591)
 9126), JAR (RFC 9101), DPoP (RFC 9449), mTLS-bound tokens (RFC 8705), resource indicators (RFC
 8707), and both metadata documents (RFC 8414, RFC 9728).
 
+DPoP proofs and request objects are signed with **ES384** (ECDSA over P-384 with SHA-384), the one
+JOSE algorithm this package signs with and accepts. ES256 is refused, and there is no fallback to it.
+
 DPoP is partial. The client half creates proofs and the server can verify one and refuse a replayed
 `jti` (`OAuthServer.verifyDPoPProof`), but the token endpoint does not yet issue DPoP-bound tokens; see
 the CHANGELOG's "Known gaps".

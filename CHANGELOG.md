@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+- **ES256 replaced by ES384.** The package's own JOSE signatures (DPoP proofs, RFC 9449, and request objects, RFC 9101) are now ECDSA over P-384 with SHA-384. It is still one algorithm and only one: ES256 is not kept as a fallback, and a verifier refuses it.
+  - **Source-breaking.** Every public signature that took a P-256 key takes a P-384 key: `CompactJWS.sign(payload:using:header:)` and `CompactJWS.verify(_:using:)`, both `DPoPProof.create` overloads, `DPoPProof.thumbprint(of:)`, `DPoPSession.init(key:)`, and `RequestObject.verify(_:clientId:issuer:using:)`. A caller passing `P256.Signing` keys stops compiling; the fix is a `P384.Signing` key. `DPoPSession()` needs no change and now generates a P-384 key.
+  - **Wire-breaking.** A header's `alg` is `ES384`; a DPoP proof's `jwk` has `crv` `P-384` with 48-byte `x` and `y`; a signature is 96 bytes of `r || s` (it was 64). A token or proof made by an earlier version of this package, or by any ES256 client, no longer verifies.
+  - **How ES256 is refused.** `CompactJWS.verify` throws `CompactJWS.Failure.unsupportedAlgorithm("ES256")`, as it does for any other algorithm; `RequestObject.verify` passes that on. `DPoPProof.verify` now throws the same error for a proof whose header declares another algorithm, checked before the key is read, so an ES256 proof is reported as the wrong algorithm and not as `DPoPProof.Failure.missingKey` (which is still what a P-256 JWK under an `ES384` header gets). `OAuthServer.verifyDPoPProof` wraps it as `DPoPProofError.invalidProof`, wire code `invalid_dpop_proof`, with the algorithm named in the description.
+  - **Metadata.** `dpop_signing_alg_values_supported` is `["ES384"]` for a deployment that sets `honoursDPoPProofs` (it was `["ES256"]`).
+  - **Thumbprints change with the key.** A DPoP key thumbprint (`cnf.jkt`) is computed over the P-384 JWK, so it differs from any thumbprint of a P-256 key. A stored access token bound to a P-256 key's thumbprint cannot be presented with a proof this version accepts.
+
+### Added
+- `CompactJWS.algorithm`, the name of the one algorithm (`"ES384"`), which the metadata document reads instead of repeating a literal.
+
+### Unchanged, because a standard fixes it
+- The JWK thumbprint is still SHA-256 over the canonical JWK: RFC 9449 §6.1 defines `jkt` as the JWK SHA-256 Thumbprint of RFC 7638.
+- PKCE `S256` (RFC 7636 §4.2), the mTLS certificate thumbprint `x5t#S256` (RFC 8705 §3.1), and the SHA-256 digests under which tokens, client secrets and user codes are stored are untouched.
+
+### Tests
+- Known answers from outside the package: an ES384 JWS and an ES384 DPoP proof signed with OpenSSL under the P-384 key of RFC 6979 appendix A.2.6, and that key's RFC 7638 thumbprint computed independently. Refusal tests for a genuine ES256 token, request object and DPoP proof, a P-256 JWK, and a 64-byte signature.
+
 ## [1.0.0-beta.17] — 2026-11-27
 
 

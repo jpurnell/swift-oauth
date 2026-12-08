@@ -28,6 +28,17 @@ alone. ``PKCE/generateCodeChallenge(verifier:method:)`` and
 ``PKCE/verifyCodeChallenge(verifier:challenge:method:)`` are the same code, called
 from both ends.
 
+### One signature algorithm
+
+``CompactJWS`` signs and verifies with ES384, ECDSA over P-384 with SHA-384, and with nothing
+else. ``DPoPProof`` and the provider's request objects are built on it, so they share that
+one algorithm. A header's `alg` is read only to refuse a token that declares anything else,
+ES256 included; it never selects how a token is verified, which is what keeps `alg: none`
+and algorithm confusion out of reach.
+
+The thumbprint a DPoP-bound token carries, ``DPoPProof/thumbprint(of:)``, is still a SHA-256:
+RFC 9449 defines it that way, whatever curve the key is on.
+
 ### Errors are values, not strings
 
 ``OAuthError`` is the RFC 6749 §5.2 error set as a Swift enum, and
@@ -54,6 +65,11 @@ scopes; every other deployment answers `unsupported_grant_type`.
 
 - ``PKCE``
 - ``PKCEError``
+
+### Signed tokens and proof of possession
+
+- ``CompactJWS``
+- ``DPoPProof``
 
 ### Naming the exchange
 
