@@ -180,7 +180,7 @@ struct MetadataFieldOwnershipTests {
 
     /// One that does handle it advertises exactly what this package verifies.
     ///
-    /// The value is not the consumer's to choose: `CompactJWS` accepts ES256 and nothing else,
+    /// The value is not the consumer's to choose: `CompactJWS` accepts ES384 and nothing else,
     /// so a consumer declaring DPoP support gets that list rather than one of their own. What
     /// they are declaring is *whether* they honour proofs, not which algorithms — the second
     /// would let them advertise one this package refuses.
@@ -193,7 +193,7 @@ struct MetadataFieldOwnershipTests {
 
         let metadata = try await makeServer(served).getMetadata()
 
-        #expect(metadata.dpopSigningAlgValuesSupported == ["ES256"])
+        #expect(metadata.dpopSigningAlgValuesSupported == ["ES384"])
     }
 
     /// Library facts are advertised whatever the deployment declares, because there is no

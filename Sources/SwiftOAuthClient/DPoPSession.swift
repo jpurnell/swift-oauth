@@ -4,6 +4,9 @@ import SwiftOAuthCore
 
 /// A client's DPoP key, and the proofs it makes — RFC 9449.
 ///
+/// The key is P-384 and the proofs are ES384, the one algorithm `DPoPProof` makes and
+/// accepts.
+///
 /// A bound token is only worth having if the client still holds the key it was bound to, so
 /// this owns that key for the life of a connection and signs a fresh proof per request.
 ///
@@ -25,7 +28,7 @@ public struct DPoPSession: Sendable {
 
     /// The key's raw bytes, rather than the key.
     ///
-    /// `P256.Signing.PrivateKey` is `Sendable` on Apple platforms and is not on
+    /// `P384.Signing.PrivateKey` is `Sendable` on Apple platforms and is not on
     /// corelibs-crypto, so storing one in a `Sendable` struct compiles on a Mac and fails to
     /// build on Linux. Carrying the bytes and rebuilding the key per signature keeps nothing
     /// non-`Sendable` stored, at the cost of one key construction per proof.
@@ -39,17 +42,17 @@ public struct DPoPSession: Sendable {
     /// what a resource server compares each request's proof against.
     public let keyThumbprint: String
 
-    /// Creates a session with a fresh key.
+    /// Creates a session with a fresh P-384 key.
     public init() {
-        let key = P256.Signing.PrivateKey()
+        let key = P384.Signing.PrivateKey()
         self.keyBytes = key.rawRepresentation
         self.keyThumbprint = DPoPProof.thumbprint(of: key.publicKey)
     }
 
     /// Creates a session over an existing key, for a caller that manages key lifetime itself.
     ///
-    /// - Parameter key: The key to sign proofs with.
-    public init(key: P256.Signing.PrivateKey) {
+    /// - Parameter key: The P-384 key to sign proofs with.
+    public init(key: P384.Signing.PrivateKey) {
         self.keyBytes = key.rawRepresentation
         self.keyThumbprint = DPoPProof.thumbprint(of: key.publicKey)
     }
@@ -62,7 +65,7 @@ public struct DPoPSession: Sendable {
     /// - Returns: The value for the `DPoP` header.
     /// - Throws: If the proof could not be signed.
     public func proof(method: String, url: URL) throws -> String {
-        let key = try P256.Signing.PrivateKey(rawRepresentation: keyBytes)
+        let key = try P384.Signing.PrivateKey(rawRepresentation: keyBytes)
         return try DPoPProof.create(method: method, url: url, using: key)
     }
 

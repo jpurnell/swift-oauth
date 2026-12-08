@@ -11,7 +11,7 @@ import Testing
 @Suite("Malformed input is refused with the same error, every time")
 struct RefusalShapeTests {
 
-    private let key = P256.Signing.PrivateKey()
+    private let key = P384.Signing.PrivateKey()
 
     private func segment(_ text: String) -> String {
         CompactJWS.base64URL(Data(text.utf8))
@@ -25,7 +25,7 @@ struct RefusalShapeTests {
     }
 
     private func dpopHeader(typ: String = "dpop+jwt", jwk: String? = nil) -> String {
-        #"{"alg":"ES256","typ":"\#(typ)","jwk":\#(jwk ?? DPoPProof.jwk(for: key.publicKey))}"#
+        #"{"alg":"ES384","typ":"\#(typ)","jwk":\#(jwk ?? DPoPProof.jwk(for: key.publicKey))}"#
     }
 
     private let url = URL(fileURLWithPath: "/resource")
@@ -42,7 +42,7 @@ struct RefusalShapeTests {
 
     @Test("A header that is a JSON array is an unsupported algorithm")
     func headerNotObject() throws {
-        let token = try signed(header: #"["ES256"]"#, payload: "{}")
+        let token = try signed(header: #"["ES384"]"#, payload: "{}")
         #expect(throws: CompactJWS.Failure.unsupportedAlgorithm(nil)) {
             _ = try CompactJWS.verify(token, using: key.publicKey)
         }
@@ -58,7 +58,7 @@ struct RefusalShapeTests {
 
     @Test("A signature of the wrong length is a rejected signature")
     func shortSignature() {
-        let input = "\(segment(#"{"alg":"ES256"}"#)).\(segment("{}"))"
+        let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(CompactJWS.base64URL(Data(repeating: 7, count: 10)))"
         #expect(throws: CompactJWS.Failure.signatureRejected) {
             _ = try CompactJWS.verify(token, using: key.publicKey)
@@ -67,8 +67,8 @@ struct RefusalShapeTests {
 
     @Test("A signature of the right length that is no signature is a rejected signature")
     func zeroSignature() {
-        let input = "\(segment(#"{"alg":"ES256"}"#)).\(segment("{}"))"
-        let token = "\(input).\(CompactJWS.base64URL(Data(repeating: 0, count: 64)))"
+        let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
+        let token = "\(input).\(CompactJWS.base64URL(Data(repeating: 0, count: 96)))"
         #expect(throws: CompactJWS.Failure.signatureRejected) {
             _ = try CompactJWS.verify(token, using: key.publicKey)
         }
@@ -105,8 +105,8 @@ struct RefusalShapeTests {
     /// `missingKey` or `signatureRejected`. That it is refused does not.
     @Test("A proof whose key is not a point on the curve is refused")
     func dpopOffCurveKey() throws {
-        let x = CompactJWS.base64URL(Data(repeating: 1, count: 32))
-        let jwk = #"{"kty":"EC","crv":"P-256","x":"\#(x)","y":"\#(x)"}"#
+        let x = CompactJWS.base64URL(Data(repeating: 1, count: 48))
+        let jwk = #"{"kty":"EC","crv":"P-384","x":"\#(x)","y":"\#(x)"}"#
         let proof = try signed(header: dpopHeader(jwk: jwk), payload: "{}")
         #expect(throws: (any Error).self) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
@@ -141,9 +141,9 @@ struct RefusalShapeTests {
     func jwkCoordinates() throws {
         let valid = key.publicKey.rawRepresentation
         let good: [String: Any] = [
-            "kty": "EC", "crv": "P-256",
-            "x": CompactJWS.base64URL(valid.prefix(32)),
-            "y": CompactJWS.base64URL(valid.suffix(32))
+            "kty": "EC", "crv": "P-384",
+            "x": CompactJWS.base64URL(valid.prefix(48)),
+            "y": CompactJWS.base64URL(valid.suffix(48))
         ]
         #expect((try DPoPProof.publicKey(from: good)).rawRepresentation == valid)
     }

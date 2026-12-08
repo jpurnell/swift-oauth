@@ -8,7 +8,7 @@ import Testing
 @Suite("RFC 9101 — request objects with unreadable claims")
 struct RequestObjectMalformedClaimsTests {
 
-    private let key = P256.Signing.PrivateKey()
+    private let key = P384.Signing.PrivateKey()
 
     @Test("Claims that are not a JSON object are malformed", arguments: ["not json", "[]", "\"text\"", "5"])
     func unreadableClaims(payload: String) throws {

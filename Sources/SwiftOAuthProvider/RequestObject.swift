@@ -4,6 +4,9 @@ import SwiftOAuthCore
 
 /// An authorization request carried as a signed JWT — RFC 9101.
 ///
+/// The signature is ES384 and nothing else, as `CompactJWS` verifies it: a request object
+/// signed with another algorithm, ES256 included, is refused.
+///
 /// PAR (RFC 9126) hides the request's parameters from the browser. JAR proves who wrote them.
 /// They compose and neither replaces the other: a pushed request is opaque but unsigned, and a
 /// signed request in a URL is authentic but visible.
@@ -58,15 +61,16 @@ public struct RequestObject: Sendable, Equatable {
     ///   - issuer: This server's identifier, which the object's `aud` must contain. Without
     ///     this check a request object addressed to a different authorization server is
     ///     replayable against this one.
-    ///   - key: The client's public key.
+    ///   - key: The client's P-384 public key.
     /// - Returns: The verified parameters.
-    /// - Throws: `CompactJWS.Failure` if the signature is not good, or ``Failure`` if a claim
+    /// - Throws: `CompactJWS.Failure` if the signature is not good or the object declares an
+    ///   algorithm other than ES384, or ``Failure`` if a claim
     ///   is wrong. Either way the caller gets nothing usable — there is no partial result.
     public static func verify(
         _ token: String,
         clientId: String,
         issuer: String,
-        using key: P256.Signing.PublicKey
+        using key: P384.Signing.PublicKey
     ) throws -> RequestObject {
         // Signature first. Nothing below this line runs for a token that does not verify.
         let payload = try CompactJWS.verify(token, using: key)

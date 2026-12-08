@@ -10,7 +10,7 @@ import Testing
 @Suite("RFC 9449 — a proof's identifier comes from the injected generator")
 struct DPoPInjectedGeneratorTests {
 
-    private let key = P256.Signing.PrivateKey()
+    private let key = P384.Signing.PrivateKey()
 
     private func identifier(seed: UInt64) throws -> String {
         let url = try #require(URL(string: "https://api.example.com/resource"))

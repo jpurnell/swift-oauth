@@ -17,7 +17,7 @@ import Testing
 @Suite("RFC 9101 — request objects")
 struct RequestObjectTests {
 
-    private let key = P256.Signing.PrivateKey()
+    private let key = P384.Signing.PrivateKey()
 
     private func signedRequest(_ claims: [String: Any]) throws -> String {
         let payload = try JSONSerialization.data(withJSONObject: claims)
@@ -48,7 +48,7 @@ struct RequestObjectTests {
     /// parameters here has built a signature an attacker can simply omit.
     @Test("A request object with a bad signature is refused, never fallen back from")
     func badSignatureIsRefused() throws {
-        let otherKey = P256.Signing.PrivateKey()
+        let otherKey = P384.Signing.PrivateKey()
         let token = try signedRequest([
             "iss": "client-1", "aud": "https://mcp.example.com",
             "client_id": "client-1", "redirect_uri": "https://app.example.com/callback",
@@ -143,5 +143,25 @@ struct RequestObjectTests {
             using: key.publicKey)
 
         #expect(request.redirectUri == "https://app.example.com/callback")
+    }
+
+    /// ES256 is not kept as a fallback: a request object signed the way this package signed
+    /// them before it moved to ES384 is refused for its algorithm, before any claim is read.
+    @Test("A request object signed with ES256 is refused as an unsupported algorithm")
+    func es256ObjectIsRefused() throws {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "iss": "client-1", "aud": "https://mcp.example.com",
+            "client_id": "client-1", "redirect_uri": "https://app.example.com/callback"
+        ])
+        let header = Data(#"{"alg":"ES256","typ":"JWT"}"#.utf8)
+        let input = "\(CompactJWS.base64URL(header)).\(CompactJWS.base64URL(payload))"
+        let signature = try P256.Signing.PrivateKey().signature(for: Data(input.utf8))
+        let token = "\(input).\(CompactJWS.base64URL(signature.rawRepresentation))"
+
+        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm("ES256")) {
+            _ = try RequestObject.verify(
+                token, clientId: "client-1", issuer: "https://mcp.example.com",
+                using: key.publicKey)
+        }
     }
 }

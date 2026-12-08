@@ -356,9 +356,9 @@ public actor OAuthServer {
             pushedAuthorizationRequestEndpoint: served.pushedAuthorizationRequest,
             deviceAuthorizationEndpoint: served.deviceAuthorization,
             // Advertised only by a deployment that honours proofs. The algorithms are this
-            // package's — `CompactJWS` accepts ES256 and nothing else — but *whether* a proof
+            // package's — `CompactJWS` accepts ES384 and nothing else — but *whether* a proof
             // is accepted at all is the consumer's request handling.
-            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? ["ES256"] : nil
+            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? [CompactJWS.algorithm] : nil
         )
     }
 
@@ -2036,7 +2036,7 @@ public struct ServedCapabilities: Sendable, Equatable {
     /// truth when the request it was designed for is turned away.
     ///
     /// Whether, not which: the algorithms are this package's to state, since `CompactJWS`
-    /// accepts ES256 and nothing else. A consumer choosing the list could advertise one this
+    /// accepts ES384 and nothing else. A consumer choosing the list could advertise one this
     /// package refuses.
     public let honoursDPoPProofs: Bool
 
