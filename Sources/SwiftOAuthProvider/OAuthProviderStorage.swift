@@ -82,6 +82,23 @@ public protocol OAuthProviderStorage: Sendable {
     /// Validates a token for this client and redirect URI, and spends it if valid.
     func validateCSRFToken(token: String, clientId: String, redirectUri: String) async throws -> CSRFValidationResult
 
+    /// ``generateCSRFToken(clientId:redirectUri:expiresIn:)`` with its lifetime counted from `now`.
+    ///
+    /// The server calls this one, passing its injected clock. The default implementation ignores
+    /// `now` and calls the requirement above, so a store written before the clock reached storage
+    /// keeps compiling and keeps reading the wall clock; implement this to be governed by the
+    /// server's clock.
+    func generateCSRFToken(
+        clientId: String, redirectUri: String, expiresIn: TimeInterval, now: Date
+    ) async throws -> String
+
+    /// ``validateCSRFToken(token:clientId:redirectUri:)`` judging the token's expiry at `now`.
+    ///
+    /// Defaults to the requirement above and the wall clock; implement it to follow the server's clock.
+    func validateCSRFToken(
+        token: String, clientId: String, redirectUri: String, now: Date
+    ) async throws -> CSRFValidationResult
+
     // MARK: Access tokens
 
     /// Saves an access token under its digest.
@@ -101,8 +118,35 @@ public protocol OAuthProviderStorage: Sendable {
         grantId: String?
     ) async throws
 
+    /// ``saveAccessToken(token:clientId:scope:expiresAt:audience:keyThumbprint:certificateThumbprint:subject:grantId:)``
+    /// stamped as issued at `issuedAt`, which introspection reports as `iat`.
+    ///
+    /// The server calls this one, passing its injected clock. The default implementation drops
+    /// `issuedAt`, calls the requirement above, and so stamps the wall clock; implement this to
+    /// have `iat` follow the server's clock.
+    func saveAccessToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        audience: URL?,
+        keyThumbprint: String?,
+        certificateThumbprint: String?,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) async throws
+
     /// Whether a token may be honoured, and what is known about it when it may.
     func validateAccessToken(token: String) async throws -> TokenValidationResult
+
+    /// ``validateAccessToken(token:)`` judging expiry at `now`. Defaults to the requirement above
+    /// and the wall clock; implement it to follow the server's clock.
+    func validateAccessToken(token: String, now: Date) async throws -> TokenValidationResult
+
+    /// ``introspectAccessToken(token:)`` judging whether the token is live at `now`. Defaults to
+    /// the requirement below and the wall clock; implement it to follow the server's clock.
+    func introspectAccessToken(token: String, now: Date) async throws -> IntrospectionResult
 
     /// What RFC 7662 §2.2 reports about a token: its claims if active, and
     /// `IntrospectionResult.inactive` — alike — for one that is expired, revoked or unknown.
@@ -144,6 +188,18 @@ public protocol OAuthProviderStorage: Sendable {
         token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
         grantId: String?
     ) async throws
+
+    /// ``saveRefreshToken(token:clientId:scope:expiresAt:subject:grantId:)`` stamped as issued at
+    /// `issuedAt`. The default implementation drops `issuedAt` and stamps the wall clock;
+    /// implement it to follow the server's clock.
+    func saveRefreshToken(
+        token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
+        grantId: String?, issuedAt: Date
+    ) async throws
+
+    /// ``getRefreshTokenInfo(token:)`` judging expiry at `now`. Defaults to that requirement and
+    /// the wall clock; implement it to follow the server's clock.
+    func getRefreshTokenInfo(token: String, now: Date) async throws -> RefreshTokenInfo?
 
     /// A live refresh token's client, scope, expiry, subject and grant; `nil` if it is unknown,
     /// expired, revoked, or already spent by ``claimRefreshToken(token:clientId:defaultGrantId:now:)``.
@@ -313,6 +369,12 @@ public protocol OAuthProviderStorage: Sendable {
     /// spent, or another client's — one answer for all four.
     func consumePushedRequest(requestURI: String, clientId: String) async throws -> PushedAuthorizationRequest?
 
+    /// ``consumePushedRequest(requestURI:clientId:)`` judging expiry at `now`. Defaults to that
+    /// requirement and the wall clock; implement it to follow the server's clock.
+    func consumePushedRequest(
+        requestURI: String, clientId: String, now: Date
+    ) async throws -> PushedAuthorizationRequest?
+
     // MARK: DPoP proof identifiers (RFC 9449 §11.1)
 
     /// Records a DPoP proof's `jti`, refusing one already recorded.
@@ -365,6 +427,76 @@ extension OAuthProviderStorage {
 
 extension OAuthStorage: OAuthProviderStorage {}
 
+/// Defaults for the requirements that carry the server's clock: each ignores the clock and calls
+/// the original requirement, which is what a store written before the clock reached storage does.
+extension OAuthProviderStorage {
+
+    /// Default: ignores `now` and issues the token through the original requirement.
+    public func generateCSRFToken(
+        clientId: String, redirectUri: String, expiresIn: TimeInterval, now: Date
+    ) async throws -> String {
+        try await generateCSRFToken(clientId: clientId, redirectUri: redirectUri, expiresIn: expiresIn)
+    }
+
+    /// Default: ignores `now` and validates through the original requirement.
+    public func validateCSRFToken(
+        token: String, clientId: String, redirectUri: String, now: Date
+    ) async throws -> CSRFValidationResult {
+        try await validateCSRFToken(token: token, clientId: clientId, redirectUri: redirectUri)
+    }
+
+    /// Default: drops `issuedAt` and saves through the original requirement, which stamps the wall clock.
+    public func saveAccessToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        audience: URL?,
+        keyThumbprint: String?,
+        certificateThumbprint: String?,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) async throws {
+        try await saveAccessToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            audience: audience, keyThumbprint: keyThumbprint,
+            certificateThumbprint: certificateThumbprint, subject: subject, grantId: grantId)
+    }
+
+    /// Default: ignores `now` and validates through the original requirement.
+    public func validateAccessToken(token: String, now: Date) async throws -> TokenValidationResult {
+        try await validateAccessToken(token: token)
+    }
+
+    /// Default: ignores `now` and introspects through the original requirement.
+    public func introspectAccessToken(token: String, now: Date) async throws -> IntrospectionResult {
+        try await introspectAccessToken(token: token)
+    }
+
+    /// Default: drops `issuedAt` and saves through the original requirement, which stamps the wall clock.
+    public func saveRefreshToken(
+        token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
+        grantId: String?, issuedAt: Date
+    ) async throws {
+        try await saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId)
+    }
+
+    /// Default: ignores `now` and reads through the original requirement.
+    public func getRefreshTokenInfo(token: String, now: Date) async throws -> RefreshTokenInfo? {
+        try await getRefreshTokenInfo(token: token)
+    }
+
+    /// Default: ignores `now` and consumes through the original requirement.
+    public func consumePushedRequest(
+        requestURI: String, clientId: String, now: Date
+    ) async throws -> PushedAuthorizationRequest? {
+        try await consumePushedRequest(requestURI: requestURI, clientId: clientId)
+    }
+}
+
 extension OAuthProviderStorage {
 
     /// Rotation without a grace window: claim, then save the successor. See
@@ -378,7 +510,8 @@ extension OAuthProviderStorage {
         if case .claimed(let info) = claim {
             try await saveRefreshToken(
                 token: successor, clientId: info.clientId, scope: info.scope,
-                expiresAt: info.expiresAt, subject: info.subject, grantId: info.grantId)
+                expiresAt: info.expiresAt, subject: info.subject, grantId: info.grantId,
+                issuedAt: now)
         }
         return claim
     }

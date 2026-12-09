@@ -420,7 +420,12 @@ public struct AuthorizationCode: Codable, Sendable, Equatable {
 
     /// Whether this code has expired
     public var isExpired: Bool {
-        Date() >= expiresAt
+        isExpired(at: Date())
+    }
+
+    /// Whether this code has expired at `now`, the clock ``OAuthServer`` is judged by.
+    public func isExpired(at now: Date) -> Bool {
+        now >= expiresAt
     }
 
     /// Creates an authorization code

@@ -193,7 +193,8 @@ public struct OAuthHTTPHandler: Sendable {
             return OAuthHTTPResponse(
                 statusCode: 200,
                 contentType: "text/html; charset=utf-8",
-                body: consentPage.render()
+                body: consentPage.render(),
+                headers: Self.documentHeaders
             )
         } catch let error as OAuthError {
             #if canImport(os)
@@ -491,6 +492,17 @@ public struct OAuthHTTPHandler: Sendable {
     /// RFC 6749 §5.1 and RFC 8628 §3.2: a response carrying a credential is not cached.
     private static let uncached = ["Cache-Control": "no-store", "Pragma": "no-cache"]
 
+    /// The headers of every HTML page this handler serves: uncached, and not to be framed.
+    ///
+    /// Uncached, because each page carries a single-use CSRF token; not framed, because a page
+    /// that grants access behind one button is what clickjacking is for. The consent page and
+    /// the device verification pages, including their error re-renders, take this one
+    /// definition, so a page added later has one place to get it from.
+    static let documentHeaders = uncached.merging([
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": "frame-ancestors 'none'"
+    ]) { current, _ in current }
+
     // MARK: - Device Authorization Endpoint (RFC 8628 §3.1)
 
     /// Handles a POST to the device authorization endpoint — RFC 8628 §3.1 and §3.2.
@@ -680,12 +692,7 @@ public struct OAuthHTTPHandler: Sendable {
             statusCode: status,
             contentType: "text/html; charset=utf-8",
             body: DeviceVerificationPage(stage: stage, csrfToken: csrf).render(),
-            // Uncached, because it carries a CSRF token; not framed, because a page that hands
-            // a device a session behind one button is what clickjacking is for.
-            headers: Self.uncached.merging([
-                "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "frame-ancestors 'none'"
-            ]) { current, _ in current })
+            headers: Self.documentHeaders)
     }
 
     // MARK: - Token Validation

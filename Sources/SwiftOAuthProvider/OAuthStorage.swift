@@ -823,9 +823,19 @@ public actor OAuthStorage {
         redirectUri: String,
         expiresIn: TimeInterval = 600 // 10 minutes
     ) throws -> String {
+        try generateCSRFToken(
+            clientId: clientId, redirectUri: redirectUri, expiresIn: expiresIn, now: Date())
+    }
+
+    /// Issues a CSRF token whose lifetime runs from `now`, the clock ``OAuthServer`` is judged by.
+    public func generateCSRFToken(
+        clientId: String,
+        redirectUri: String,
+        expiresIn: TimeInterval,
+        now: Date
+    ) throws -> String {
         // Generate cryptographically secure random token
         let token = generateSecureToken(length: 32)
-        let now = Date()
         let expiresAt = now.addingTimeInterval(expiresIn)
 
         try execute("""
@@ -854,6 +864,16 @@ public actor OAuthStorage {
         token: String,
         clientId: String,
         redirectUri: String
+    ) throws -> CSRFValidationResult {
+        try validateCSRFToken(token: token, clientId: clientId, redirectUri: redirectUri, now: Date())
+    }
+
+    /// Validates a CSRF token, judging its expiry at `now`.
+    public func validateCSRFToken(
+        token: String,
+        clientId: String,
+        redirectUri: String,
+        now: Date
     ) throws -> CSRFValidationResult {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
@@ -885,7 +905,7 @@ public actor OAuthStorage {
         }
 
         // Check expiration
-        if Date() >= expiresAt {
+        if now >= expiresAt {
             return CSRFValidationResult(isValid: false, error: "Token expired")
         }
 
@@ -950,6 +970,25 @@ public actor OAuthStorage {
         subject: String? = nil,
         grantId: String? = nil
     ) throws {
+        try saveAccessToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt, audience: audience,
+            keyThumbprint: keyThumbprint, certificateThumbprint: certificateThumbprint,
+            subject: subject, grantId: grantId, issuedAt: Date())
+    }
+
+    /// Saves an access token stamped as issued at `issuedAt`, the clock ``OAuthServer`` is judged by.
+    public func saveAccessToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        audience: URL?,
+        keyThumbprint: String?,
+        certificateThumbprint: String?,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) throws {
         let tokenHash = hashToken(token)
 
         try execute("""
@@ -962,7 +1001,7 @@ public actor OAuthStorage {
             clientId,
             scope as Any,
             expiresAt.timeIntervalSince1970,
-            Date().timeIntervalSince1970,
+            issuedAt.timeIntervalSince1970,
             audience?.absoluteString as Any,
             keyThumbprint as Any,
             certificateThumbprint as Any,
@@ -973,6 +1012,11 @@ public actor OAuthStorage {
 
     /// Validates an access token
     public func validateAccessToken(token: String) throws -> TokenValidationResult {
+        try validateAccessToken(token: token, now: Date())
+    }
+
+    /// Whether a token may be honoured at `now`, the clock ``OAuthServer`` is judged by.
+    public func validateAccessToken(token: String, now: Date) throws -> TokenValidationResult {
         let tokenHash = hashToken(token)
 
         var stmt: OpaquePointer?
@@ -1009,7 +1053,7 @@ public actor OAuthStorage {
             return .invalid(reason: "Token revoked")
         }
 
-        if Date() >= expiresAt {
+        if now >= expiresAt {
             return .invalid(reason: "Token expired")
         }
 
@@ -1037,6 +1081,11 @@ public actor OAuthStorage {
     /// - Returns: The introspection response to send.
     /// - Throws: `OAuthStorageError` if the database cannot be read.
     public func introspectAccessToken(token: String) throws -> IntrospectionResult {
+        try introspectAccessToken(token: token, now: Date())
+    }
+
+    /// Introspects a token, judging whether it is live at `now`.
+    public func introspectAccessToken(token: String, now: Date) throws -> IntrospectionResult {
         let tokenHash = hashToken(token)
 
         var stmt: OpaquePointer?
@@ -1059,7 +1108,7 @@ public actor OAuthStorage {
 
         let expiresAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
         let revoked = sqlite3_column_int(stmt, 3) != 0
-        guard !revoked, Date() < expiresAt else {
+        guard !revoked, now < expiresAt else {
             return .inactive
         }
 
@@ -1329,6 +1378,13 @@ public actor OAuthStorage {
     public func consumePushedRequest(
         requestURI: String, clientId: String
     ) throws -> PushedAuthorizationRequest? {
+        try consumePushedRequest(requestURI: requestURI, clientId: clientId, now: Date())
+    }
+
+    /// Spends a pushed request, judging its expiry at `now`.
+    public func consumePushedRequest(
+        requestURI: String, clientId: String, now: Date
+    ) throws -> PushedAuthorizationRequest? {
         let hash = hashToken(requestURI)
 
         var stmt: OpaquePointer?
@@ -1343,7 +1399,7 @@ public actor OAuthStorage {
         }
         sqlite3_bind_text(stmt, 1, hash, -1, SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, clientId, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(stmt, 3, Date().timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 3, now.timeIntervalSince1970)
 
         guard try stepReturnsRow(stmt) else { return nil }
 
@@ -1489,6 +1545,21 @@ public actor OAuthStorage {
         subject: String? = nil,
         grantId: String? = nil
     ) throws {
+        try saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId, issuedAt: Date())
+    }
+
+    /// Saves a refresh token stamped as issued at `issuedAt`, the clock ``OAuthServer`` is judged by.
+    public func saveRefreshToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) throws {
         let tokenHash = hashToken(token)
 
         try execute("""
@@ -1500,7 +1571,7 @@ public actor OAuthStorage {
             clientId,
             scope as Any,
             expiresAt.timeIntervalSince1970,
-            Date().timeIntervalSince1970,
+            issuedAt.timeIntervalSince1970,
             subject as Any,
             grantId as Any
         ])
@@ -1508,6 +1579,11 @@ public actor OAuthStorage {
 
     /// Gets refresh token info if valid
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
+        try getRefreshTokenInfo(token: token, now: Date())
+    }
+
+    /// A live refresh token's details, judging its expiry at `now`.
+    public func getRefreshTokenInfo(token: String, now: Date) throws -> RefreshTokenInfo? {
         let tokenHash = hashToken(token)
 
         var stmt: OpaquePointer?
@@ -1536,7 +1612,7 @@ public actor OAuthStorage {
         // Rotated out (schema 11): replaced by a newer token, so no longer good for a refresh.
         let rotatedOut = sqlite3_column_type(stmt, 6) != SQLITE_NULL
 
-        if revoked || rotatedOut || Date() >= expiresAt {
+        if revoked || rotatedOut || now >= expiresAt {
             return nil
         }
 
@@ -1696,7 +1772,7 @@ public actor OAuthStorage {
             try saveRefreshToken(
                 token: successor, clientId: row.clientId, scope: row.scope,
                 expiresAt: Date(timeIntervalSince1970: row.expiresAt), subject: row.subject,
-                grantId: grantId)
+                grantId: grantId, issuedAt: Date(timeIntervalSince1970: at))
             return .regranted(row.info)
         }
 
@@ -1709,7 +1785,7 @@ public actor OAuthStorage {
         try saveRefreshToken(
             token: successor, clientId: row.clientId, scope: row.scope,
             expiresAt: Date(timeIntervalSince1970: row.expiresAt), subject: row.subject,
-            grantId: grantId)
+            grantId: grantId, issuedAt: Date(timeIntervalSince1970: at))
         var claimed = row.info
         claimed = RefreshTokenInfo(
             clientId: claimed.clientId, scope: claimed.scope, expiresAt: claimed.expiresAt,

@@ -183,13 +183,24 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         redirectUri: String,
         expiresIn: TimeInterval = 600
     ) throws -> String {
+        try generateCSRFToken(
+            clientId: clientId, redirectUri: redirectUri, expiresIn: expiresIn, now: Date())
+    }
+
+    /// Issues a CSRF token whose lifetime runs from `now`, the clock ``OAuthServer`` is judged by.
+    public func generateCSRFToken(
+        clientId: String,
+        redirectUri: String,
+        expiresIn: TimeInterval,
+        now: Date
+    ) throws -> String {
         let key = SymmetricKey(size: .bits256)
         let token = key.withUnsafeBytes { bytes in
             bytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16, uppercase: false) }.joined()
         }
         csrfTokens[token] = CSRFRecord(
             clientId: clientId, redirectUri: redirectUri,
-            expiresAt: Date().addingTimeInterval(expiresIn), consumed: false)
+            expiresAt: now.addingTimeInterval(expiresIn), consumed: false)
         return token
     }
 
@@ -199,13 +210,23 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         clientId: String,
         redirectUri: String
     ) throws -> CSRFValidationResult {
+        try validateCSRFToken(token: token, clientId: clientId, redirectUri: redirectUri, now: Date())
+    }
+
+    /// Validates a CSRF token, judging its expiry at `now`.
+    public func validateCSRFToken(
+        token: String,
+        clientId: String,
+        redirectUri: String,
+        now: Date
+    ) throws -> CSRFValidationResult {
         guard var record = csrfTokens[token] else {
             return CSRFValidationResult(isValid: false, error: "Token not found")
         }
         if record.consumed {
             return CSRFValidationResult(isValid: false, error: "Token already used")
         }
-        if Date() >= record.expiresAt {
+        if now >= record.expiresAt {
             return CSRFValidationResult(isValid: false, error: "Token expired")
         }
         if record.clientId != clientId {
@@ -242,21 +263,45 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         subject: String? = nil,
         grantId: String? = nil
     ) throws {
+        try saveAccessToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt, audience: audience,
+            keyThumbprint: keyThumbprint, certificateThumbprint: certificateThumbprint,
+            subject: subject, grantId: grantId, issuedAt: Date())
+    }
+
+    /// Saves an access token stamped as issued at `issuedAt`, the clock ``OAuthServer`` is judged by.
+    public func saveAccessToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        audience: URL?,
+        keyThumbprint: String?,
+        certificateThumbprint: String?,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) throws {
         accessTokens[OAuthStorage.sha256Hex(token)] = AccessRecord(
-            clientId: clientId, scope: scope, expiresAt: expiresAt, createdAt: Date(),
+            clientId: clientId, scope: scope, expiresAt: expiresAt, createdAt: issuedAt,
             revoked: false, audience: audience, keyThumbprint: keyThumbprint,
             certificateThumbprint: certificateThumbprint, subject: subject, grantId: grantId)
     }
 
     /// Whether a token may be honoured, and what is known about it when it may.
     public func validateAccessToken(token: String) throws -> TokenValidationResult {
+        try validateAccessToken(token: token, now: Date())
+    }
+
+    /// Whether a token may be honoured at `now`, the clock ``OAuthServer`` is judged by.
+    public func validateAccessToken(token: String, now: Date) throws -> TokenValidationResult {
         guard let record = accessTokens[OAuthStorage.sha256Hex(token)] else {
             return .invalid(reason: "Token not found")
         }
         if record.revoked {
             return .invalid(reason: "Token revoked")
         }
-        if Date() >= record.expiresAt {
+        if now >= record.expiresAt {
             return .invalid(reason: "Token expired")
         }
         return .valid(TokenValidationResult.ValidatedToken(
@@ -267,8 +312,13 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
 
     /// Everything RFC 7662 reports about an access token; inactive, alike, when it is not live.
     public func introspectAccessToken(token: String) throws -> IntrospectionResult {
+        try introspectAccessToken(token: token, now: Date())
+    }
+
+    /// Introspects a token, judging whether it is live at `now`.
+    public func introspectAccessToken(token: String, now: Date) throws -> IntrospectionResult {
         guard let record = accessTokens[OAuthStorage.sha256Hex(token)],
-              !record.revoked, Date() < record.expiresAt else {
+              !record.revoked, now < record.expiresAt else {
             return .inactive
         }
         // No `iss` here: storage does not know which issuer it serves. `OAuthServer` adds it.
@@ -334,6 +384,21 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         subject: String? = nil,
         grantId: String? = nil
     ) throws {
+        try saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId, issuedAt: Date())
+    }
+
+    /// Saves a refresh token stamped as issued at `issuedAt`, the clock ``OAuthServer`` is judged by.
+    public func saveRefreshToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date
+    ) throws {
         refreshTokens[OAuthStorage.sha256Hex(token)] = RefreshRecord(
             clientId: clientId, scope: scope, expiresAt: expiresAt, revoked: false,
             subject: subject, grantId: grantId, rotatedAt: nil)
@@ -341,8 +406,13 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
 
     /// A live refresh token's details, or `nil` if it is unknown, expired or revoked.
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
+        try getRefreshTokenInfo(token: token, now: Date())
+    }
+
+    /// A live refresh token's details, judging its expiry at `now`.
+    public func getRefreshTokenInfo(token: String, now: Date) throws -> RefreshTokenInfo? {
         guard let record = refreshTokens[OAuthStorage.sha256Hex(token)] else { return nil }
-        if record.revoked || record.rotatedAt != nil || Date() >= record.expiresAt { return nil }
+        if record.revoked || record.rotatedAt != nil || now >= record.expiresAt { return nil }
         return RefreshTokenInfo(
             clientId: record.clientId, scope: record.scope,
             expiresAt: record.expiresAt, subject: record.subject, grantId: record.grantId)
@@ -595,9 +665,16 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
     public func consumePushedRequest(
         requestURI: String, clientId: String
     ) throws -> PushedAuthorizationRequest? {
+        try consumePushedRequest(requestURI: requestURI, clientId: clientId, now: Date())
+    }
+
+    /// Spends a pushed request, judging its expiry at `now`.
+    public func consumePushedRequest(
+        requestURI: String, clientId: String, now: Date
+    ) throws -> PushedAuthorizationRequest? {
         let key = OAuthStorage.sha256Hex(requestURI)
         guard let record = pushedRequests[key], record.clientId == clientId,
-              !record.consumed, record.expiresAt > Date() else { return nil }
+              !record.consumed, record.expiresAt > now else { return nil }
         pushedRequests[key]?.consumed = true
         return record.request
     }

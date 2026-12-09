@@ -103,7 +103,7 @@ public actor OAuthServer {
     /// read as a replay. Already clamped to 0...``maximumRotationGracePeriod``.
     private let rotationGracePeriod: TimeInterval
 
-    /// The clock the device grant is judged by: issue, expiry, polling pace, and throttling.
+    /// The one clock for issuance stamps and expiry, in every grant.
     private let clock: @Sendable () -> Date
 
     /// Recent wrong user codes, per user, for RFC 8628 §5.1's rate limit on the step where a
@@ -196,10 +196,15 @@ public actor OAuthServer {
     ///     can be used for fewer users signed out by a lost response. Ignored under
     ///     ``RefreshTokenRotationPolicy/reusable``. See
     ///     `project/plans/proposals/2026-11-20_RefreshGraceWindow.md`.
-    ///   - now: The clock the device grant is judged by — when its codes expire, whether a poll
-    ///     came too soon, and how long a user who typed wrong codes waits, and now also when a
-    ///     refresh token was spent and whether a retry is inside its grace period. Defaults to the
-    ///     system clock; injectable so that pacing and expiry are testable without waiting.
+    ///   - now: The one clock this server is judged by. It stamps and judges every issuance and
+    ///     expiry: the `iat` and `exp` of access tokens, the expiry of refresh tokens,
+    ///     authorization codes, CSRF tokens and pushed requests, the device grant's codes, polling
+    ///     pace and throttling, when a refresh token was spent and whether a retry is inside its
+    ///     grace period, and the DPoP acceptance window. It is passed to the storage calls that
+    ///     stamp or judge time, so a store that implements the `now:` and `issuedAt:`
+    ///     requirements of ``OAuthProviderStorage`` follows it; a store that implements only the
+    ///     original requirements reads the wall clock for those decisions. Defaults to the system
+    ///     clock; injectable so that expiry is testable without waiting.
     public init(
         storage: any OAuthProviderStorage,
         issuer: String,
@@ -387,7 +392,7 @@ public actor OAuthServer {
     /// - Returns: The introspection response, active or not.
     /// - Throws: Only if storage cannot be read. A token being bad is an answer, not an error.
     public func introspect(token: String) async throws -> IntrospectionResult {
-        let stored = try await storage.introspectAccessToken(token: token)
+        let stored = try await storage.introspectAccessToken(token: token, now: clock())
         guard stored.active else { return .inactive }
         return IntrospectionResult(
             active: true,
@@ -446,7 +451,8 @@ public actor OAuthServer {
                 + "is not a token type it can validate.")
         }
 
-        let validated = try await storage.validateAccessToken(token: request.subjectToken)
+        let validated = try await storage.validateAccessToken(
+            token: request.subjectToken, now: clock())
         guard case .valid(let subject) = validated else {
             throw OAuthError.invalidGrant("The subject token is not valid.")
         }
@@ -475,14 +481,15 @@ public actor OAuthServer {
         }
 
         let issued = TokenGenerator.generateAccessToken()
+        let issuedAt = clock()
         try await storage.saveAccessToken(
             token: issued, clientId: clientId, scope: issuedScope,
-            expiresAt: Date().addingTimeInterval(accessTokenLifetime),
+            expiresAt: issuedAt.addingTimeInterval(accessTokenLifetime),
             audience: request.resource,
             keyThumbprint: nil, certificateThumbprint: nil,
             // RFC 8693 §1.1: the issued token acts for the subject token's subject. Dropping it
             // would leave the downstream service unable to say on whose behalf it acts.
-            subject: subject.subject)
+            subject: subject.subject, grantId: nil, issuedAt: issuedAt)
 
         return TokenExchangeResponse(
             accessToken: issued,
@@ -516,7 +523,7 @@ public actor OAuthServer {
         // URI a client might hand it — including one pointing somewhere it should not fetch.
         let requestURI = "urn:ietf:params:oauth:request_uri:"
             + TokenGenerator.generateToken(byteLength: 32)
-        let expiresAt = Date().addingTimeInterval(pushedRequestLifetime)
+        let expiresAt = clock().addingTimeInterval(pushedRequestLifetime)
 
         try await storage.savePushedRequest(
             requestURI: requestURI, clientId: clientId, redirectUri: redirectUri,
@@ -539,7 +546,7 @@ public actor OAuthServer {
         requestURI: String, clientId: String
     ) async throws -> PushedAuthorizationRequest {
         guard let request = try await storage.consumePushedRequest(
-            requestURI: requestURI, clientId: clientId) else {
+            requestURI: requestURI, clientId: clientId, now: clock()) else {
             throw OAuthError.invalidRequest(
                 "That request_uri is not valid for this client, or has already been used.")
         }
@@ -820,7 +827,7 @@ public actor OAuthServer {
 
             let accessToken = TokenGenerator.generateAccessToken()
             let refreshToken = TokenGenerator.generateRefreshToken()
-            let now = Date()
+            let now = clock()
 
             // The user who approved, so introspection can say whose session this is. One grant
             // for both, so revoking the refresh token ends the access token too.
@@ -829,11 +836,11 @@ public actor OAuthServer {
                 token: accessToken, clientId: clientId, scope: scope,
                 expiresAt: now.addingTimeInterval(accessTokenLifetime), audience: nil,
                 keyThumbprint: nil, certificateThumbprint: nil,
-                subject: subject, grantId: grantId)
+                subject: subject, grantId: grantId, issuedAt: now)
             try await storage.saveRefreshToken(
                 token: refreshToken, clientId: clientId, scope: scope,
                 expiresAt: now.addingTimeInterval(refreshTokenLifetime), subject: subject,
-                grantId: grantId)
+                grantId: grantId, issuedAt: now)
 
             return TokenResponse(
                 accessToken: accessToken,
@@ -915,7 +922,7 @@ public actor OAuthServer {
             redirectUris: request.redirectUris,
             grantTypes: request.grantTypes,
             tokenEndpointAuthMethod: request.tokenEndpointAuthMethod,
-            registrationDate: Date(),
+            registrationDate: clock(),
             applicationType: request.applicationType
         )
 
@@ -981,7 +988,7 @@ public actor OAuthServer {
         try await storage.saveClient(RegisteredClient(
             clientId: clientId, clientSecret: clientSecret, clientName: name,
             redirectUris: [], grantTypes: [GrantType.clientCredentials.rawValue],
-            tokenEndpointAuthMethod: authentication.rawValue, registrationDate: Date(),
+            tokenEndpointAuthMethod: authentication.rawValue, registrationDate: clock(),
             scopeCeiling: scopes))
 
         return ServiceClientCredentials(
@@ -1162,7 +1169,7 @@ public actor OAuthServer {
 
         // Generate authorization code
         let code = TokenGenerator.generateAuthorizationCode()
-        let now = Date()
+        let now = clock()
 
         // RFC 8707 at the authorization endpoint, which 0.8.0 left open.
         //
@@ -1250,7 +1257,7 @@ public actor OAuthServer {
     /// - Returns: The generated CSRF token
     public func generateCSRFToken(clientId: String, redirectUri: String) async throws -> String {
         return try await storage.generateCSRFToken(
-            clientId: clientId, redirectUri: redirectUri, expiresIn: 600)
+            clientId: clientId, redirectUri: redirectUri, expiresIn: 600, now: clock())
     }
 
     /// Validates and consumes a CSRF token
@@ -1261,7 +1268,8 @@ public actor OAuthServer {
     ///   - redirectUri: Expected redirect URI
     /// - Returns: Validation result
     public func validateCSRFToken(token: String, clientId: String, redirectUri: String) async throws -> CSRFValidationResult {
-        return try await storage.validateCSRFToken(token: token, clientId: clientId, redirectUri: redirectUri)
+        return try await storage.validateCSRFToken(
+            token: token, clientId: clientId, redirectUri: redirectUri, now: clock())
     }
 
     // MARK: - Token Endpoint
@@ -1314,7 +1322,7 @@ public actor OAuthServer {
         }
 
         // Check expiration
-        guard !authCode.isExpired else {
+        guard !authCode.isExpired(at: clock()) else {
             throw OAuthError.invalidGrant(nil)
         }
 
@@ -1365,7 +1373,7 @@ public actor OAuthServer {
             refreshToken = nil
         }
 
-        let now = Date()
+        let now = clock()
 
         // RFC 8707: what this token is for. The audience was fixed when the code was granted,
         // so this endpoint honours that rather than deciding again — a client that named one
@@ -1393,7 +1401,8 @@ public actor OAuthServer {
             audience: audience,
             keyThumbprint: nil, certificateThumbprint: nil,
             subject: authCode.subject,
-            grantId: grantId
+            grantId: grantId,
+            issuedAt: now
         )
 
         if let rt = refreshToken {
@@ -1403,7 +1412,8 @@ public actor OAuthServer {
                 scope: authCode.scope,
                 expiresAt: now.addingTimeInterval(refreshTokenLifetime),
                 subject: authCode.subject,
-                grantId: grantId
+                grantId: grantId,
+                issuedAt: now
             )
         }
 
@@ -1454,16 +1464,19 @@ public actor OAuthServer {
         let audience = try resourcePolicy.audience(for: request.resource)
 
         let accessToken = TokenGenerator.generateAccessToken()
+        let issuedAt = clock()
         try await storage.saveAccessToken(
             token: accessToken,
             clientId: request.clientId,
             scope: scope,
-            expiresAt: Date().addingTimeInterval(clientCredentialsTokenLifetime),
+            expiresAt: issuedAt.addingTimeInterval(clientCredentialsTokenLifetime),
             audience: audience,
             keyThumbprint: nil, certificateThumbprint: nil,
             // No resource owner: the client acts for itself, so it is the subject — the
             // convention RFC 9068 §2.2 writes down for exactly this grant.
-            subject: request.clientId
+            subject: request.clientId,
+            grantId: nil,
+            issuedAt: issuedAt
         )
 
         return TokenResponse(
@@ -1527,7 +1540,7 @@ public actor OAuthServer {
         _ request: TokenRequest, refreshToken: String, expiresIn: Int
     ) async throws -> TokenResponse {
         // Validate refresh token
-        guard let tokenInfo = try await storage.getRefreshTokenInfo(token: refreshToken) else {
+        guard let tokenInfo = try await storage.getRefreshTokenInfo(token: refreshToken, now: clock()) else {
             throw OAuthError.invalidGrant(nil)
         }
 
@@ -1603,16 +1616,18 @@ public actor OAuthServer {
         _ request: TokenRequest, info: RefreshTokenInfo, audience: URL?
     ) async throws -> String {
         let newAccessToken = TokenGenerator.generateAccessToken()
+        let issuedAt = clock()
         try await storage.saveAccessToken(
             token: newAccessToken,
             clientId: request.clientId,
             scope: info.scope,
-            expiresAt: Date().addingTimeInterval(accessTokenLifetime),
+            expiresAt: issuedAt.addingTimeInterval(accessTokenLifetime),
             audience: audience,
             keyThumbprint: nil, certificateThumbprint: nil,
             subject: info.subject,
             // The same grant as the refresh token, so revoking either ends both.
-            grantId: info.grantId
+            grantId: info.grantId,
+            issuedAt: issuedAt
         )
         return newAccessToken
     }
@@ -1624,7 +1639,7 @@ public actor OAuthServer {
     /// - Parameter token: The access token to validate
     /// - Returns: Validation result with client and scope info
     public func validateAccessToken(_ token: String) async throws -> TokenValidationResult {
-        try await storage.validateAccessToken(token: token)
+        try await storage.validateAccessToken(token: token, now: clock())
     }
 
     // MARK: - DPoP Proof Verification
@@ -1646,12 +1661,14 @@ public actor OAuthServer {
     ///   - proof: The `DPoP` header value.
     ///   - method: The method of the request that carried it.
     ///   - url: The URI of the request that carried it.
-    ///   - now: The current time, injectable for testing the acceptance window.
+    ///   - suppliedNow: The current time for the acceptance window (the `now:` argument). `nil` reads the server's clock, the
+    ///     one given to the initializer's `now:`.
     /// - Returns: What the proof asserts.
     /// - Throws: ``DPoPProofError`` for a bad or replayed proof; a storage error otherwise.
     public func verifyDPoPProof(
-        _ proof: String, method: String, url: URL, now: Date = Date()
+        _ proof: String, method: String, url: URL, now suppliedNow: Date? = nil
     ) async throws -> DPoPProof.Verified {
+        let now = suppliedNow ?? clock()
         let verified: DPoPProof.Verified
         do {
             verified = try DPoPProof.verify(proof, method: method, url: url, now: now)
@@ -1749,14 +1766,15 @@ public actor OAuthServer {
         for kind in order {
             switch kind {
             case .accessToken:
-                guard case .valid(let held) = try await storage.validateAccessToken(token: token) else {
+                guard case .valid(let held) = try await storage.validateAccessToken(
+                    token: token, now: clock()) else {
                     continue
                 }
                 try Self.requireOwnership(held.clientId, authenticatedClientId)
                 try await storage.revokeAccessToken(token: token)
                 return
             case .refreshToken:
-                if let held = try await storage.getRefreshTokenInfo(token: token) {
+                if let held = try await storage.getRefreshTokenInfo(token: token, now: clock()) {
                     try Self.requireOwnership(held.clientId, authenticatedClientId)
                 }
                 // 0 means not found or already ended: nothing more to search for among refresh

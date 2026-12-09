@@ -7,6 +7,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.19] — 2026-12-09
+
+Two issues fixed: the consent page is no longer cacheable or frameable (#4), and the clock passed
+to `OAuthServer(now:)` is now the only source of time for issuance stamps and expiry (#3).
+
+### Fixed
+
+- **The consent page carries the device page's headers (#4).** The page returned by
+  `OAuthHTTPHandler.handleAuthorizationRequest` held a single-use CSRF token and an Approve
+  button, and was served with no `Cache-Control` and no framing protection. It now carries
+  `Cache-Control: no-store`, `Pragma: no-cache`, `X-Frame-Options: DENY` and
+  `Content-Security-Policy: frame-ancestors 'none'`, from one definition the device verification
+  pages (entry, confirmation and the error re-renders) share. The consent flow's error answers
+  are JSON, not pages, and are unchanged. A host that needs the page framed must now say so by
+  changing the response it forwards.
+- **`OAuthServer(now:)` governs token issuance and expiry (#3).** Access-token `iat` and `exp`,
+  refresh-token expiry, authorization-code expiry, CSRF-token and pushed-request expiry, and the
+  DPoP acceptance window now read the injected clock instead of `Date()`. Before, a server whose
+  clock was far from real time stamped tokens with real time, and judged a freshly issued refresh
+  token against a stamp taken from a different clock, so with the clock ahead of real time a new
+  refresh token was refused with `invalid_grant` on its first use. `verifyDPoPProof(_:method:url:now:)`
+  takes `now: Date?` and reads the server's clock when it is `nil` (a caller passing a `Date`
+  compiles unchanged).
+
+### Added
+
+- **Storage requirements that carry the clock.** `OAuthProviderStorage` gains
+  `generateCSRFToken(clientId:redirectUri:expiresIn:now:)`,
+  `validateCSRFToken(token:clientId:redirectUri:now:)`,
+  `saveAccessToken(…grantId:issuedAt:)`, `validateAccessToken(token:now:)`,
+  `introspectAccessToken(token:now:)`, `saveRefreshToken(…grantId:issuedAt:)`,
+  `getRefreshTokenInfo(token:now:)` and `consumePushedRequest(requestURI:clientId:now:)`.
+  `OAuthStorage` and `InMemoryOAuthStorage` implement all of them, and
+  `AuthorizationCode.isExpired(at:)` joins `isExpired`.
+- **Not breaking.** Each new requirement has a default implementation that ignores the clock and
+  calls the original requirement, so a store written against beta.18 compiles unchanged. It then
+  keeps the wall clock for those decisions. An implementer who wants the server's clock to govern
+  must implement the eight requirements above: stamp `issuedAt` as the token's creation time (what
+  introspection reports as `iat`), and compare expiry with `now` instead of `Date()`.
+  `SwiftOAuthProviderConformance` does not yet check this.
+
 ## [1.0.0-beta.18] — 2026-12-08
 
 Two changes, both breaking: DPoP proofs and request objects now sign and verify through
@@ -2172,7 +2213,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.19...HEAD
+[1.0.0-beta.19]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...v1.0.0-beta.19
 [1.0.0-beta.18]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.17...v1.0.0-beta.18
 [1.0.0-beta.17]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.16...v1.0.0-beta.17
 [1.0.0-beta.16]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.15...v1.0.0-beta.16
