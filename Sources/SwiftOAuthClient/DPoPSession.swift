@@ -1,11 +1,13 @@
-import Foundation
-import Crypto
+public import Foundation
+public import SwiftSigning
+public import SwiftSigningCrypto
 import SwiftOAuthCore
 
 /// A client's DPoP key, and the proofs it makes — RFC 9449.
 ///
-/// The key is P-384 and the proofs are ES384, the one algorithm `DPoPProof` makes and
-/// accepts.
+/// The key is P-384 and the proofs are ES384 unless a host chooses otherwise: pass an
+/// `MLDSA87Signer` to ``init(signer:)`` to sign with ML-DSA-87. A server says which algorithms
+/// it verifies in `dpop_signing_alg_values_supported`.
 ///
 /// A bound token is only worth having if the client still holds the key it was bound to, so
 /// this owns that key for the life of a connection and signs a fresh proof per request.
@@ -26,15 +28,8 @@ import SwiftOAuthCore
 /// fail in.
 public struct DPoPSession: Sendable {
 
-    /// The key's raw bytes, rather than the key.
-    ///
-    /// `P384.Signing.PrivateKey` is `Sendable` on Apple platforms and is not on
-    /// corelibs-crypto, so storing one in a `Sendable` struct compiles on a Mac and fails to
-    /// build on Linux. Carrying the bytes and rebuilding the key per signature keeps nothing
-    /// non-`Sendable` stored, at the cost of one key construction per proof.
-    ///
-    /// Exposure is unchanged: these are the same secret bytes the key object holds.
-    private let keyBytes: Data
+    /// The key, behind SwiftSigning's signer: this type never touches key material.
+    private let signer: any JWSSigner
 
     /// The RFC 7638 thumbprint of this session's public key.
     ///
@@ -42,19 +37,22 @@ public struct DPoPSession: Sendable {
     /// what a resource server compares each request's proof against.
     public let keyThumbprint: String
 
-    /// Creates a session with a fresh P-384 key.
-    public init() {
-        let key = P384.Signing.PrivateKey()
-        self.keyBytes = key.rawRepresentation
-        self.keyThumbprint = DPoPProof.thumbprint(of: key.publicKey)
+    /// Creates a session with a fresh P-384 key, signing ES384.
+    ///
+    /// - Throws: `SigningError` if the new key cannot be used.
+    public init() throws(SigningError) {
+        try self.init(signer: CompactJWS.makeSigner())
     }
 
-    /// Creates a session over an existing key, for a caller that manages key lifetime itself.
+    /// Creates a session over an existing key, for a caller that manages key lifetime itself
+    /// or that has chosen the algorithm.
     ///
-    /// - Parameter key: The P-384 key to sign proofs with.
-    public init(key: P384.Signing.PrivateKey) {
-        self.keyBytes = key.rawRepresentation
-        self.keyThumbprint = DPoPProof.thumbprint(of: key.publicKey)
+    /// - Parameter signer: The key to sign proofs with: an `ECDSAP384Signer` (for a stored
+    ///   P-384 key, `ECDSAP384Signer(rawScalar:)`), or an `MLDSA87Signer`.
+    /// - Throws: `SigningError` if the signer's public key cannot be read.
+    public init(signer: any JWSSigner) throws(SigningError) {
+        self.signer = signer
+        self.keyThumbprint = try DPoPProof.thumbprint(of: signer.publicKey)
     }
 
     /// A proof for one request.
@@ -65,8 +63,7 @@ public struct DPoPSession: Sendable {
     /// - Returns: The value for the `DPoP` header.
     /// - Throws: If the proof could not be signed.
     public func proof(method: String, url: URL) throws -> String {
-        let key = try P384.Signing.PrivateKey(rawRepresentation: keyBytes)
-        return try DPoPProof.create(method: method, url: url, using: key)
+        try DPoPProof.create(method: method, url: url, using: signer)
     }
 
     /// The headers a request carrying a bound token needs.

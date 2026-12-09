@@ -29,7 +29,7 @@ struct DPoPCrossHalfTests {
     /// and no single-half test would notice.
     @Test("The client's key thumbprint is what the provider binds and verifies")
     func thumbprintAgreesAcrossHalves() async throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/token")
         let storage = try OAuthStorage(path: ":memory:")
 
@@ -56,8 +56,8 @@ struct DPoPCrossHalfTests {
     /// holder cannot produce a proof by the key it was bound to.
     @Test("A stolen bound token cannot be used without its key")
     func stolenTokenIsUseless() async throws {
-        let legitimate = DPoPSession()
-        let thief = DPoPSession()
+        let legitimate = try DPoPSession()
+        let thief = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
         let storage = try OAuthStorage(path: ":memory:")
 
@@ -90,7 +90,7 @@ struct DPoPCrossHalfTests {
     /// would make replay protection either useless or a refusal of every legitimate request.
     @Test("A client's proof is accepted once and replays are refused")
     func replayIsRefusedAcrossHalves() async throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
         let storage = try OAuthStorage(path: ":memory:")
 
@@ -111,7 +111,7 @@ struct DPoPCrossHalfTests {
     /// proof from a key as a repeat — which would refuse a legitimate client's second request.
     @Test("Distinct requests from one session are both accepted")
     func distinctRequestsAreAccepted() async throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
         let storage = try OAuthStorage(path: ":memory:")
         let expiry = Date().addingTimeInterval(DPoPProof.acceptableClockSkew)

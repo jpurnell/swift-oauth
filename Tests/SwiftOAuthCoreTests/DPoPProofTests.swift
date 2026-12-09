@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// DPoP — RFC 9449, demonstrating possession of a key.
@@ -17,7 +19,11 @@ import Testing
 struct DPoPProofTests {
 
     private static let resource = "https://api.example.com/resource"
-    private let key = P384.Signing.PrivateKey()
+    private let key: ECDSAP384Signer
+
+    init() throws {
+        key = try ECDSAP384Signer.generate()
+    }
 
     /// Built rather than force-unwrapped, so the fixture needs no `!`.
     private func url(_ string: String) throws -> URL {
@@ -76,7 +82,7 @@ struct DPoPProofTests {
     /// A signature from a different key is refused — the proof is worthless otherwise.
     @Test("A proof signed by another key is refused")
     func wrongKeyIsRefused() throws {
-        let other = P384.Signing.PrivateKey()
+        let other = try ECDSAP384Signer.generate()
         let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key)
 
         // Swap in a different public key: the header's JWK must be the one that signed.
@@ -144,7 +150,7 @@ struct DPoPProofTests {
             try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key),
             method: "GET", url: try url(Self.resource))
         let other = try DPoPProof.verify(
-            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: P384.Signing.PrivateKey()),
+            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: try ECDSAP384Signer.generate()),
             method: "GET", url: try url(Self.resource))
 
         #expect(a.thumbprint == b.thumbprint)

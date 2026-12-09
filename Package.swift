@@ -64,7 +64,12 @@ let package = Package(
         .library(name: "SwiftOAuthIdentity", targets: ["SwiftOAuthIdentity"])
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.1.2"),
+        // 5.2.0, because SwiftSigning needs it: the first release with ML-DSA in `Crypto`.
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
+        // The one JWS implementation: header, base64url, signing input, signature encodings and
+        // the algorithm policy behind DPoP proofs and request objects. `upToNextMinor`, because
+        // it is a 0.x package whose minor versions may break source.
+        .package(url: "https://github.com/jpurnell/SwiftSigning.git", .upToNextMinor(from: "0.3.0")),
         // For mTLS only — RFC 8705. `URLSession` cannot answer a client-certificate challenge
         // on Linux: corelibs-foundation's `URLCredential` has no identity-based initialiser,
         // and its source says outright that there is no SecIdentity support. NIOSSL's
@@ -106,7 +111,11 @@ let package = Package(
         // moves two working systems at once.
         .target(
             name: "SwiftOAuthCore",
-            dependencies: [.product(name: "Crypto", package: "swift-crypto")],
+            dependencies: [
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftSigning", package: "SwiftSigning"),
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
+            ],
             // Declared, not excluded. swift-docc-plugin finds a catalogue through the
             // target's `sourceFiles`, which `exclude:` removes it from — so excluding would
             // silence SwiftPM's unhandled-file warning by handing DocC nothing, and doc-lint
@@ -140,7 +149,9 @@ let package = Package(
             dependencies: [
                 "SwiftOAuthCore",
                 "CSQLite",
-                .product(name: "Crypto", package: "swift-crypto")
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftSigning", package: "SwiftSigning"),
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
             ],
             // Declared, not excluded. swift-docc-plugin finds a catalogue through the
             // target's `sourceFiles`, which `exclude:` removes it from — so excluding would
@@ -161,7 +172,9 @@ let package = Package(
             name: "SwiftOAuthClient",
             dependencies: [
                 "SwiftOAuthCore",
-                .product(name: "Crypto", package: "swift-crypto")
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftSigning", package: "SwiftSigning"),
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
             ],
             // Declared, not excluded. swift-docc-plugin finds a catalogue through the
             // target's `sourceFiles`, which `exclude:` removes it from — so excluding would
@@ -190,7 +203,12 @@ let package = Package(
         ),
         .testTarget(
             name: "SwiftOAuthCoreTests",
-            dependencies: ["SwiftOAuthCore"],
+            dependencies: [
+                "SwiftOAuthCore",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftSigning", package: "SwiftSigning"),
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
@@ -207,7 +225,12 @@ let package = Package(
             // CSQLite so a migration test can plant a row in the old schema directly. The
             // package's own API cannot write one — every write names the current columns — so
             // without raw SQL the survival of pre-migration data is untestable.
-            dependencies: ["SwiftOAuthProvider", "SwiftOAuthProviderConformance", "CSQLite"],
+            dependencies: [
+                "SwiftOAuthProvider", "SwiftOAuthProviderConformance", "CSQLite",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftSigning", package: "SwiftSigning"),
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // The two halves against each other. Neither depends on the other in production —

@@ -1,5 +1,6 @@
 import Foundation
 import Crypto
+import SwiftSigningCrypto
 
 /// Binding a token to an X.509 certificate — RFC 8705 §3.
 ///
@@ -17,7 +18,7 @@ public enum CertificateBinding {
     /// - Parameter der: The certificate in DER form.
     /// - Returns: The base64url-encoded SHA-256 of those bytes.
     public static func thumbprint(ofDER der: Data) -> String {
-        CompactJWS.base64URL(Data(SHA256.hash(data: der)))
+        Base64URL.encode(Data(SHA256.hash(data: der)))
     }
 
     /// Whether a presented certificate confirms a token's binding.

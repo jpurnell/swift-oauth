@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// The minimal JWS this package needs — RFC 7515, compact serialization, ES384.
@@ -20,11 +22,11 @@ struct JWSTests {
     /// A signature this package produced verifies against the matching public key.
     @Test("A signed JWS round-trips")
     func roundTrips() throws {
-        let key = P384.Signing.PrivateKey()
+        let key = try ECDSAP384Signer.generate()
         let payload = Data(#"{"iss":"client-1"}"#.utf8)
 
-        let token = try CompactJWS.sign(payload: payload, using: key)
-        let verified = try CompactJWS.verify(token, using: key.publicKey)
+        let token = try CompactJWS.sign(payload: payload, using: key, type: CompactJWS.genericType)
+        let verified = try CompactJWS.verify(token, using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
 
         #expect(verified == payload)
     }
@@ -34,20 +36,20 @@ struct JWSTests {
     /// The whole point: without this the signature is decoration.
     @Test("A signature from another key is refused")
     func wrongKeyIsRefused() throws {
-        let signer = P384.Signing.PrivateKey()
-        let other = P384.Signing.PrivateKey()
-        let token = try CompactJWS.sign(payload: Data(#"{}"#.utf8), using: signer)
+        let signer = try ECDSAP384Signer.generate()
+        let other = try ECDSAP384Signer.generate()
+        let token = try CompactJWS.sign(payload: Data(#"{}"#.utf8), using: signer, type: CompactJWS.genericType)
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(token, using: other.publicKey)
+            _ = try CompactJWS.verify(token, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType)
         }
     }
 
     /// A tampered payload is refused, which is the property a signature exists to provide.
     @Test("A modified payload is refused")
     func tamperedPayloadIsRefused() throws {
-        let key = P384.Signing.PrivateKey()
-        let token = try CompactJWS.sign(payload: Data(#"{"scope":"read"}"#.utf8), using: key)
+        let key = try ECDSAP384Signer.generate()
+        let token = try CompactJWS.sign(payload: Data(#"{"scope":"read"}"#.utf8), using: key, type: CompactJWS.genericType)
 
         var parts = token.split(separator: ".").map(String.init)
         parts[1] = Data(#"{"scope":"admin"}"#.utf8).base64EncodedString()
@@ -56,7 +58,7 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(parts.joined(separator: "."), using: key.publicKey)
+            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
         }
     }
 
@@ -67,7 +69,7 @@ struct JWSTests {
     /// to do; it requires ES384 and refuses anything else.
     @Test("alg none is refused")
     func algNoneIsRefused() throws {
-        let key = P384.Signing.PrivateKey()
+        let key = try ECDSAP384Signer.generate()
         let header = Data(#"{"alg":"none","typ":"JWT"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -78,15 +80,15 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("\(header).\(payload).", using: key.publicKey)
+            _ = try CompactJWS.verify("\(header).\(payload).", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
         }
     }
 
     /// An algorithm that is not ES384 is refused even when the signature is well-formed.
     @Test("An unexpected algorithm is refused")
     func unexpectedAlgorithmIsRefused() throws {
-        let key = P384.Signing.PrivateKey()
-        let token = try CompactJWS.sign(payload: Data(#"{}"#.utf8), using: key)
+        let key = try ECDSAP384Signer.generate()
+        let token = try CompactJWS.sign(payload: Data(#"{}"#.utf8), using: key, type: CompactJWS.genericType)
         var parts = token.split(separator: ".").map(String.init)
         parts[0] = Data(#"{"alg":"HS256","typ":"JWT"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -94,20 +96,20 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(parts.joined(separator: "."), using: key.publicKey)
+            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
         }
     }
 
     /// A token that is not three parts is refused rather than partially parsed.
     @Test("A malformed token is refused")
     func malformedTokenIsRefused() throws {
-        let key = P384.Signing.PrivateKey()
+        let key = try ECDSAP384Signer.generate()
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("not.a.valid.jws", using: key.publicKey)
+            _ = try CompactJWS.verify("not.a.valid.jws", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
         }
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("onlyonepart", using: key.publicKey)
+            _ = try CompactJWS.verify("onlyonepart", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
         }
     }
 }

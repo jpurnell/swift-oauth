@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 @testable import SwiftOAuthProvider
 
@@ -180,8 +181,8 @@ struct MetadataFieldOwnershipTests {
 
     /// One that does handle it advertises exactly what this package verifies.
     ///
-    /// The value is not the consumer's to choose: `CompactJWS` accepts ES384 and nothing else,
-    /// so a consumer declaring DPoP support gets that list rather than one of their own. What
+    /// The value is not the consumer's to choose: it is what `CompactJWS` verifies on this
+    /// process, so a consumer declaring DPoP support gets that list rather than one of their own. What
     /// they are declaring is *whether* they honour proofs, not which algorithms — the second
     /// would let them advertise one this package refuses.
     @Test("A deployment handling DPoP advertises what the package verifies")
@@ -193,7 +194,12 @@ struct MetadataFieldOwnershipTests {
 
         let metadata = try await makeServer(served).getMetadata()
 
-        #expect(metadata.dpopSigningAlgValuesSupported == ["ES384"])
+        let advertised = try #require(metadata.dpopSigningAlgValuesSupported)
+        #expect(advertised == CompactJWS.verifiableAlgorithms())
+        // ES384 until its removal date, wherever this runs; ML-DSA-87 exactly where it verifies.
+        #expect(advertised.contains("ES384"))
+        #expect(advertised.contains("ML-DSA-87") == !StandardFormatMLDSAVerifier.verifiableAlgorithms.isEmpty)
+        #expect(!advertised.contains("ES256"))
     }
 
     /// Library facts are advertised whatever the deployment declares, because there is no

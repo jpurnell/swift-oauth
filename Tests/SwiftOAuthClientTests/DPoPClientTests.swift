@@ -19,7 +19,7 @@ struct DPoPClientTests {
     /// A session produces a proof a server would accept.
     @Test("A session's proof verifies against the request it was made for")
     func proofVerifies() throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
 
         let header = try session.proof(method: "POST", url: endpoint)
@@ -34,7 +34,7 @@ struct DPoPClientTests {
     /// discarded, making every token unusable on its next request.
     @Test("A session keeps one key across requests")
     func keyIsStableWithinASession() throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let a = try url("https://api.example.com/one")
         let b = try url("https://api.example.com/two")
 
@@ -52,7 +52,7 @@ struct DPoPClientTests {
     @Test("Separate sessions hold separate keys")
     func sessionsAreIndependent() throws {
         let endpoint = try url("https://api.example.com/resource")
-        let first = DPoPSession(), second = DPoPSession()
+        let first = try DPoPSession(), second = try DPoPSession()
 
         #expect(first.keyThumbprint != second.keyThumbprint)
         let proof = try first.proof(method: "GET", url: endpoint)
@@ -63,7 +63,7 @@ struct DPoPClientTests {
     /// Every proof is fresh, so a server refusing a repeated `jti` never sees one.
     @Test("Each request gets a distinct proof")
     func proofsAreNotReused() throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
 
         let a = try DPoPProof.verify(
@@ -82,7 +82,7 @@ struct DPoPClientTests {
     /// silently discards the binding.
     @Test("A bound token is presented with the DPoP scheme, not Bearer")
     func boundTokenUsesDPoPScheme() throws {
-        let session = DPoPSession()
+        let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
 
         let headers = try session.authorizationHeaders(

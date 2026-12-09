@@ -1,6 +1,7 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// mTLS client authentication and certificate-bound tokens — RFC 8705.
@@ -49,7 +50,7 @@ struct CertificateBindingTests {
         let der = Data([0x30, 0x82, 0x01, 0x0a, 0xde, 0xad, 0xbe, 0xef])
 
         let thumbprint = CertificateBinding.thumbprint(ofDER: der)
-        let expected = CompactJWS.base64URL(Data(SHA256.hash(data: der)))
+        let expected = Base64URL.encode(Data(SHA256.hash(data: der)))
 
         #expect(thumbprint == expected)
     }

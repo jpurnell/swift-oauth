@@ -7,22 +7,140 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Breaking
-- **ES256 replaced by ES384.** The package's own JOSE signatures (DPoP proofs, RFC 9449, and request objects, RFC 9101) are now ECDSA over P-384 with SHA-384. It is still one algorithm and only one: ES256 is not kept as a fallback, and a verifier refuses it.
-  - **Source-breaking.** Every public signature that took a P-256 key takes a P-384 key: `CompactJWS.sign(payload:using:header:)` and `CompactJWS.verify(_:using:)`, both `DPoPProof.create` overloads, `DPoPProof.thumbprint(of:)`, `DPoPSession.init(key:)`, and `RequestObject.verify(_:clientId:issuer:using:)`. A caller passing `P256.Signing` keys stops compiling; the fix is a `P384.Signing` key. `DPoPSession()` needs no change and now generates a P-384 key.
-  - **Wire-breaking.** A header's `alg` is `ES384`; a DPoP proof's `jwk` has `crv` `P-384` with 48-byte `x` and `y`; a signature is 96 bytes of `r || s` (it was 64). A token or proof made by an earlier version of this package, or by any ES256 client, no longer verifies.
-  - **How ES256 is refused.** `CompactJWS.verify` throws `CompactJWS.Failure.unsupportedAlgorithm("ES256")`, as it does for any other algorithm; `RequestObject.verify` passes that on. `DPoPProof.verify` now throws the same error for a proof whose header declares another algorithm, checked before the key is read, so an ES256 proof is reported as the wrong algorithm and not as `DPoPProof.Failure.missingKey` (which is still what a P-256 JWK under an `ES384` header gets). `OAuthServer.verifyDPoPProof` wraps it as `DPoPProofError.invalidProof`, wire code `invalid_dpop_proof`, with the algorithm named in the description.
-  - **Metadata.** `dpop_signing_alg_values_supported` is `["ES384"]` for a deployment that sets `honoursDPoPProofs` (it was `["ES256"]`).
-  - **Thumbprints change with the key.** A DPoP key thumbprint (`cnf.jkt`) is computed over the P-384 JWK, so it differs from any thumbprint of a P-256 key. A stored access token bound to a P-256 key's thumbprint cannot be presented with a proof this version accepts.
+## [1.0.0-beta.18] — 2026-12-08
+
+Two changes, both breaking: DPoP proofs and request objects now sign and verify through
+[SwiftSigning](https://github.com/jpurnell/SwiftSigning)'s JOSE mapping, and (already on `main`,
+never tagged) ES256 was replaced by ES384. A consumer upgrading from beta.17 gets both at once.
+
+### Breaking: signing and verification moved to SwiftSigning
+
+This package no longer has a JWS implementation. The header, base64url, the signing input, the
+signature encodings and the JWK thumbprint are SwiftSigning's; what is left here is policy.
+
+- **A new dependency, and a higher swift-crypto floor.** `SwiftSigning` `0.3.x`
+  (`.upToNextMinor(from: "0.3.0")`), which brings `SwiftSecureFileStore` into the resolved graph
+  (not linked by this package) and requires **swift-crypto 5.2.0** (it was 5.1.2). A consumer that
+  builds keys or key rings names the `SwiftSigning` and `SwiftSigningCrypto` products in its own
+  manifest.
+- **Public signatures that took `P384.Signing` keys take SwiftSigning's types.**
+
+  | Was | Is |
+  |---|---|
+  | `CompactJWS.sign(payload:using: P384.Signing.PrivateKey, header: Data?)` | `CompactJWS.sign(payload:using: any JWSSigner, type: String)`. The header is no longer the caller's to supply |
+  | `CompactJWS.verify(_:using: P384.Signing.PublicKey)` | `CompactJWS.verify(_:using: KeyRing, type:acceptingEarlierTokens:now:)` |
+  | `DPoPProof.create(method:url:using: P384.Signing.PrivateKey, …)` (both overloads) | `using: any JWSSigner` |
+  | `DPoPProof.thumbprint(of: P384.Signing.PublicKey) -> String` | `thumbprint(of: PublicKeyRecord) throws(SigningError) -> String` |
+  | `RequestObject.verify(_:clientId:issuer:using: P384.Signing.PublicKey)` | `using: KeyRing, acceptingEarlierTokens:now:`: a client can hold two keys |
+  | `DPoPSession()` | `try DPoPSession()`: it throws |
+  | `DPoPSession(key: P384.Signing.PrivateKey)` | `try DPoPSession(signer: any JWSSigner)` |
+
+  For a stored P-384 key the change is `ECDSAP384Signer(rawScalar: key.rawRepresentation)`; its
+  `publicKey` is the `PublicKeyRecord` a `KeyRing` holds.
+- **Removed:** `CompactJWS.unverifiedHeader(_:)`, and every case of `CompactJWS.Failure` that
+  existed (`malformed`, `unsupportedAlgorithm`, `invalidEncoding`, `signatureRejected`).
+  `DPoPProof.Failure.malformedHeader` is removed.
+- **Error types changed.** Signature-layer refusals are SwiftSigning's `SigningError`:
+
+  | Was | Is |
+  |---|---|
+  | `CompactJWS.Failure.malformed`, `.invalidEncoding`; `DPoPProof.Failure.malformedHeader` for a header that is not a JSON object | `SigningError.malformedJWS` |
+  | `CompactJWS.Failure.signatureRejected` | `SigningError.invalidSignature` |
+  | `CompactJWS.Failure.unsupportedAlgorithm("ES256")` | `SigningError.algorithmNotAllowed(.ecdsaP256SHA256)` |
+  | `CompactJWS.Failure.unsupportedAlgorithm("none")`, `("HS256")`, `(nil)` for a header with no `alg` | `SigningError.unrecognizedAlgorithm`, which carries no name |
+  | `CompactJWS.Failure.unsupportedAlgorithm(nil)` for a header that is not JSON | `SigningError.malformedJWS` |
+  | `DPoPProof.Failure.malformedHeader` for a `typ` other than `dpop+jwt` | `DPoPProof.Failure.wrongType(found:)` |
+  | `DPoPProof.Failure.missingKey` for a P-256 JWK under an `ES384` header | `SigningError.algorithmKeyMismatch`: the key is read as what it is |
+
+  `DPoPProof.Failure.missingKey` is still what a proof with no `jwk`, or one that is not a usable
+  public key, gets. `OAuthServer.verifyDPoPProof` still wraps everything as
+  `DPoPProofError.invalidProof` with wire code `invalid_dpop_proof`, and its description names a
+  refused algorithm by its JOSE name (`ES256`).
+- **Header bytes changed, in tokens this package writes.** A DPoP proof's header is now
+  `{"alg":"ES384","typ":"dpop+jwt","jwk":{…}}`; it was `{"typ":"dpop+jwt","alg":"ES384","jwk":{…}}`.
+  RFC 9449 fixes no order. A token of our own (`CompactJWS.sign`) now carries a `kid`, the
+  signer's derived key ID: `{"alg":"ES384","typ":"…","kid":"es384:…"}`; it was
+  `{"alg":"ES384","typ":"JWT"}`. Signatures, the canonical JWK and the `jkt` thumbprint are
+  unchanged, and a token or proof made by beta.17's `main` verifies unchanged.
+- **Stricter decoding.** Base64url that is not canonical is refused in every segment: padding
+  (`=`), the standard alphabet (`+`, `/`), whitespace, loose trailing bits. This package used to
+  restore padding and accept the standard alphabet. A header that repeats a member name, and any
+  `crit`, are refused. A client that pads its tokens stops working.
+- **The token type is enforced.** A DPoP proof must carry `typ` `dpop+jwt` (RFC 9449 §4.2), as
+  before, and a wrong type now has its own error. A request object must carry
+  `oauth-authz-req+jwt`, the type RFC 9101 §10.8 recommends and §9.4.1 registers. RFC 9101 does
+  not *require* a `typ`, and says requiring one "will break most existing deployments", so an
+  untyped object or one typed `JWT` is still accepted while `acceptingEarlierTokens` is on (see
+  below). Any other type, a DPoP proof's included, is always refused with
+  `CompactJWS.Failure.wrongType(expected:found:)`.
+- **ES384 has an end date: 8 June 2027** (`CompactJWS.es384RemovalDate`). ES384 is an interim
+  algorithm and SwiftSigning will not build a policy that allows one without a date. From 9 June
+  2027 UTC an ES384 proof or request object is refused with
+  `SigningError.interimAlgorithmExpired(.ecdsaP384SHA384)`, and metadata stops advertising it. A
+  deployment must be signing with ML-DSA-87, or running a release that moves the date, before
+  then. This package's own tests that sign ES384 against the real clock will fail from that day.
+
+### Deprecated in behaviour: tokens without a key identifier or an explicit type
+
+`CompactJWS.verify` and `RequestObject.verify` take `acceptingEarlierTokens`, **on by default in
+this release and off by default in the next.** While it is on, a token with no `kid` is tried
+against every key of its algorithm in the ring, and a `typ` of `JWT` or none is accepted: the
+form this package wrote through beta.17, and the form clients without explicit typing still
+write. Pass `false` now to require a `kid` (`SigningError.unknownKeyIdentifier` otherwise) and
+the explicit type. DPoP proofs are unaffected: they name their key by embedding it.
 
 ### Added
-- `CompactJWS.algorithm`, the name of the one algorithm (`"ES384"`), which the metadata document reads instead of repeating a literal.
+- **ML-DSA-87 is accepted where this process can verify it** (RFC 9964: `alg` `ML-DSA-87`, key
+  type `AKP`), for DPoP proofs and request objects. Where it cannot be verified (an Apple
+  operating system before 26, in a build without SwiftSigning's backport) such a token is refused
+  with `SigningError.algorithmUnavailableOnThisPlatform(.mldsa87)`; nothing is substituted.
+- **The signing algorithm is the caller's choice of signer.** This package signs ES384 unless a
+  host passes another `JWSSigner`: `DPoPSession(signer: MLDSA87Signer.generate())`,
+  `CompactJWS.sign(payload:using:type:)`. An ML-DSA-87 proof is about 11 KB.
+- `CompactJWS.policy`, `CompactJWS.es384RemovalDate`, `CompactJWS.verifiableAlgorithms(now:)`,
+  `CompactJWS.makeSigner()`, `CompactJWS.genericType`, `DPoPProof.type`, `RequestObject.type`.
+- `RequestObject.verify` takes `now`, so `exp` is judged at a given time and not at the clock.
+- **Metadata.** `dpop_signing_alg_values_supported` is exactly what this process verifies today:
+  `["ML-DSA-87", "ES384"]` where ML-DSA is available, `["ES384"]` where it is not, and without
+  `ES384` after its removal date.
+
+### Tests for the move
+- Every existing test passes. The assertions that changed are the ones naming an error type or
+  an internal that no longer exists; each is listed in the table above. The two recorded ES384
+  tokens and the thumbprint in `ES384KnownAnswerTests` verify unchanged.
+- New known answers made with the OpenSSL 4.1.0 command line
+  (`Tests/Fixtures/make-known-answers.sh`): an ML-DSA-87 DPoP proof with its AKP key embedded
+  and that key's thumbprint, an ML-DSA-87 request object, and a typed ES384 request object with
+  a derived `kid`.
+- New tests: a wrong `typ` refused for both token kinds; a token with no `kid` accepted only
+  with the parameter on; padded and standard-alphabet base64url refused; the removal date; the
+  header bytes; the metadata value by platform and date; two live keys for one client.
+
+### Not verified
+- **Linux.** SwiftSigning has not been built or tested on Linux, and this package's CI is a Linux
+  build. This release was built and tested on macOS only; the first CI run on the branch is the
+  first evidence either way.
+
+### Breaking: ES256 replaced by ES384 (the earlier half of this release)
+
+This change was on `main`, untagged, before the move to SwiftSigning above. It is kept as written,
+with a note where the later change overtook it.
+
+- **ES256 replaced by ES384.** The package's own JOSE signatures (DPoP proofs, RFC 9449, and request objects, RFC 9101) are now ECDSA over P-384 with SHA-384. It is still one algorithm and only one: ES256 is not kept as a fallback, and a verifier refuses it.
+  - **Source-breaking.** Every public signature that took a P-256 key takes a P-384 key: `CompactJWS.sign(payload:using:header:)` and `CompactJWS.verify(_:using:)`, both `DPoPProof.create` overloads, `DPoPProof.thumbprint(of:)`, `DPoPSession.init(key:)`, and `RequestObject.verify(_:clientId:issuer:using:)`. A caller passing `P256.Signing` keys stops compiling; the fix is a `P384.Signing` key. `DPoPSession()` generates a P-384 key. **Overtaken in this release:** those same signatures now take SwiftSigning's types, not `P384.Signing` keys; see the first section.
+  - **Wire-breaking.** A header's `alg` is `ES384`; a DPoP proof's `jwk` has `crv` `P-384` with 48-byte `x` and `y`; a signature is 96 bytes of `r || s` (it was 64). A token or proof made by an earlier version of this package, or by any ES256 client, no longer verifies.
+  - **How ES256 is refused.** `CompactJWS.verify` throws `CompactJWS.Failure.unsupportedAlgorithm("ES256")`, as it does for any other algorithm; `RequestObject.verify` passes that on. `DPoPProof.verify` now throws the same error for a proof whose header declares another algorithm, checked before the key is read, so an ES256 proof is reported as the wrong algorithm and not as `DPoPProof.Failure.missingKey` (which is still what a P-256 JWK under an `ES384` header gets). `OAuthServer.verifyDPoPProof` wraps it as `DPoPProofError.invalidProof`, wire code `invalid_dpop_proof`, with the algorithm named in the description. **Overtaken in this release:** the error types are now SwiftSigning's (`SigningError.algorithmNotAllowed(.ecdsaP256SHA256)`), and a P-256 JWK under an `ES384` header is `SigningError.algorithmKeyMismatch`; the description still names `ES256`.
+  - **Metadata.** `dpop_signing_alg_values_supported` is `["ES384"]` for a deployment that sets `honoursDPoPProofs` (it was `["ES256"]`). **Overtaken in this release:** it is now what the process verifies, `["ML-DSA-87", "ES384"]` where ML-DSA is available.
+  - **Thumbprints change with the key.** A DPoP key thumbprint (`cnf.jkt`) is computed over the P-384 JWK, so it differs from any thumbprint of a P-256 key. A stored access token bound to a P-256 key's thumbprint cannot be presented with a proof this version accepts.
+
+### Added with the ES384 change
+- `CompactJWS.algorithm` (`"ES384"`). It is now the name of what this package signs with by default; the metadata document reads `CompactJWS.verifiableAlgorithms()`.
 
 ### Unchanged, because a standard fixes it
 - The JWK thumbprint is still SHA-256 over the canonical JWK: RFC 9449 §6.1 defines `jkt` as the JWK SHA-256 Thumbprint of RFC 7638.
 - PKCE `S256` (RFC 7636 §4.2), the mTLS certificate thumbprint `x5t#S256` (RFC 8705 §3.1), and the SHA-256 digests under which tokens, client secrets and user codes are stored are untouched.
 
-### Tests
+### Tests for the ES384 change
 - Known answers from outside the package: an ES384 JWS and an ES384 DPoP proof signed with OpenSSL under the P-384 key of RFC 6979 appendix A.2.6, and that key's RFC 7638 thumbprint computed independently. Refusal tests for a genuine ES256 token, request object and DPoP proof, a P-256 JWK, and a 64-byte signature.
 
 ## [1.0.0-beta.17] — 2026-11-27
@@ -2054,7 +2172,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.17...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...HEAD
+[1.0.0-beta.18]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.17...v1.0.0-beta.18
 [1.0.0-beta.17]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.16...v1.0.0-beta.17
 [1.0.0-beta.16]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.15...v1.0.0-beta.16
 [1.0.0-beta.15]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.14...v1.0.0-beta.15

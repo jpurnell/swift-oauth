@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// ES384 against material this package did not produce.
@@ -49,15 +51,17 @@ struct ES384KnownAnswerTests {
         + ".R4SV4yMPTrhgC8embrYnBp7e8hBihDQ1aOocjTnEEvP3mntFWLS4eoIxgn761zaA"
         + "WxzJ1uH0h6YMEwtud_TSOilCKe8SDs7Quto1zselQMKn3gGY-wUTDsqTA17GSd6K"
 
-    private func publicKey() throws -> P384.Signing.PublicKey {
-        let xBytes = try #require(CompactJWS.decodeBase64URL(Self.x))
-        let yBytes = try #require(CompactJWS.decodeBase64URL(Self.y))
-        return try P384.Signing.PublicKey(rawRepresentation: xBytes + yBytes)
+    /// The recorded key as SwiftSigning holds one: the X9.63 point, `0x04`, X, Y.
+    private func publicKey() throws -> PublicKeyRecord {
+        let point = Data([0x04]) + (try Base64URL.decode(Self.x)) + (try Base64URL.decode(Self.y))
+        return try PublicKeyRecord(algorithm: .ecdsaP384SHA384, encodedPublicKey: point)
     }
+
+    private func keys() throws -> KeyRing { try KeyRing([try publicKey()]) }
 
     @Test("A JWS signed outside this package with ES384 verifies")
     func externalTokenVerifies() throws {
-        let payload = try CompactJWS.verify(Self.externalJWS, using: try publicKey())
+        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType)
 
         #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
@@ -68,19 +72,19 @@ struct ES384KnownAnswerTests {
             of: ".eyJpc3MiOiJqb2Ui", with: ".eyJpc3MiOiJqb2Vi")
         #expect(tampered != Self.externalJWS)
 
-        #expect(throws: CompactJWS.Failure.signatureRejected) {
-            _ = try CompactJWS.verify(tampered, using: try publicKey())
+        #expect(throws: SigningError.invalidSignature) {
+            _ = try CompactJWS.verify(tampered, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
     @Test("The JWK of a P-384 key is the RFC 7638 canonical form, 48-byte coordinates")
     func canonicalJWKMatches() throws {
-        #expect(DPoPProof.jwk(for: try publicKey()) == Self.canonicalJWK)
+        #expect(try JSONWebKey(try publicKey()).canonicalJSON == Self.canonicalJWK)
     }
 
     @Test("The thumbprint of a P-384 key is SHA-256 over its canonical JWK — RFC 7638")
     func thumbprintMatches() throws {
-        #expect(DPoPProof.thumbprint(of: try publicKey()) == Self.thumbprint)
+        #expect(try DPoPProof.thumbprint(of: try publicKey()) == Self.thumbprint)
     }
 
     @Test("A DPoP proof signed outside this package with ES384 verifies")
@@ -101,13 +105,14 @@ struct ES384KnownAnswerTests {
 struct ES384WireShapeTests {
 
     private func object(_ segment: Substring) throws -> [String: Any] {
-        let data = try #require(CompactJWS.decodeBase64URL(String(segment)))
+        let data = try Base64URL.decode(segment)
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     @Test("The default header declares ES384")
     func defaultHeaderDeclaresES384() throws {
-        let token = try CompactJWS.sign(payload: Data("{}".utf8), using: P384.Signing.PrivateKey())
+        let token = try CompactJWS.sign(
+            payload: Data("{}".utf8), using: try ECDSAP384Signer.generate(), type: CompactJWS.genericType)
         let header = try object(try #require(token.split(separator: ".").first))
 
         #expect(header["alg"] as? String == "ES384")
@@ -117,11 +122,14 @@ struct ES384WireShapeTests {
     /// RFC 7518 §3.4: for ES384 the signature is `r || s`, each 48 octets, over SHA-384.
     @Test("The signature is 96 bytes of r || s over the SHA-384 of the signing input")
     func signatureIsRawP384OverSHA384() throws {
+        // Checked with swift-crypto directly, not through the code that made the token.
         let key = P384.Signing.PrivateKey()
-        let token = try CompactJWS.sign(payload: Data(#"{"a":1}"#.utf8), using: key)
+        let token = try CompactJWS.sign(
+            payload: Data(#"{"a":1}"#.utf8), using: try ECDSAP384Signer(rawScalar: key.rawRepresentation),
+            type: CompactJWS.genericType)
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         try #require(parts.count == 3)
-        let raw = try #require(CompactJWS.decodeBase64URL(String(parts[2])))
+        let raw = try Base64URL.decode(parts[2])
 
         #expect(raw.count == 96)
         let signature = try P384.Signing.ECDSASignature(rawRepresentation: raw)
@@ -132,7 +140,7 @@ struct ES384WireShapeTests {
     @Test("A proof's header declares ES384 and carries a P-384 JWK")
     func proofHeaderCarriesP384Key() throws {
         let url = try #require(URL(string: "https://api.example.com/resource"))
-        let proof = try DPoPProof.create(method: "GET", url: url, using: P384.Signing.PrivateKey())
+        let proof = try DPoPProof.create(method: "GET", url: url, using: try ECDSAP384Signer.generate())
         let header = try object(try #require(proof.split(separator: ".").first))
         let jwk = try #require(header["jwk"] as? [String: Any])
 
@@ -140,8 +148,8 @@ struct ES384WireShapeTests {
         #expect(header["typ"] as? String == "dpop+jwt")
         #expect(jwk["kty"] as? String == "EC")
         #expect(jwk["crv"] as? String == "P-384")
-        #expect((jwk["x"] as? String).flatMap(CompactJWS.decodeBase64URL)?.count == 48)
-        #expect((jwk["y"] as? String).flatMap(CompactJWS.decodeBase64URL)?.count == 48)
+        #expect(try Base64URL.decode(try #require(jwk["x"] as? String)).count == 48)
+        #expect(try Base64URL.decode(try #require(jwk["y"] as? String)).count == 48)
     }
 }
 
@@ -152,21 +160,25 @@ struct ES256RefusalTests {
 
     private let url = URL(fileURLWithPath: "/resource")
 
+    private func keys(_ key: P384.Signing.PublicKey) throws -> KeyRing {
+        try KeyRing([try PublicKeyRecord(algorithm: .ecdsaP384SHA384, encodedPublicKey: key.x963Representation)])
+    }
+
     private func segment(_ text: String) -> String {
-        CompactJWS.base64URL(Data(text.utf8))
+        Base64URL.encode(Data(text.utf8))
     }
 
     /// A token exactly as the previous algorithm produced it: ES256 header, P-256 signature.
     private func es256Token(header: String, payload: String, key: P256.Signing.PrivateKey) throws -> String {
         let input = "\(segment(header)).\(segment(payload))"
         let signature = try key.signature(for: Data(input.utf8))
-        return "\(input).\(CompactJWS.base64URL(signature.rawRepresentation))"
+        return "\(input).\(Base64URL.encode(signature.rawRepresentation))"
     }
 
     private func p256JWK(_ key: P256.Signing.PublicKey) -> String {
         let raw = key.rawRepresentation
-        let x = CompactJWS.base64URL(raw.prefix(32))
-        let y = CompactJWS.base64URL(raw.suffix(32))
+        let x = Base64URL.encode(raw.prefix(32))
+        let y = Base64URL.encode(raw.suffix(32))
         return #"{"crv":"P-256","kty":"EC","x":"\#(x)","y":"\#(y)"}"#
     }
 
@@ -175,8 +187,9 @@ struct ES256RefusalTests {
         let token = try es256Token(
             header: #"{"alg":"ES256","typ":"JWT"}"#, payload: "{}", key: P256.Signing.PrivateKey())
 
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm("ES256")) {
-            _ = try CompactJWS.verify(token, using: P384.Signing.PrivateKey().publicKey)
+        #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
+            _ = try CompactJWS.verify(
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType)
         }
     }
 
@@ -184,12 +197,14 @@ struct ES256RefusalTests {
     /// token that declares another algorithm.
     @Test("A header declaring ES256 is refused even over a good P-384 signature")
     func es256HeaderOverGoodSignatureIsRefused() throws {
+        // The package can no longer be asked to write this header, so it is made by hand.
         let key = P384.Signing.PrivateKey()
-        let token = try CompactJWS.sign(
-            payload: Data("{}".utf8), using: key, header: Data(#"{"alg":"ES256","typ":"JWT"}"#.utf8))
+        let input = "\(segment(#"{"alg":"ES256","typ":"JWT"}"#)).\(segment("{}"))"
+        let signature = try key.signature(for: Data(input.utf8))
+        let token = "\(input).\(Base64URL.encode(signature.rawRepresentation))"
 
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm("ES256")) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
+            _ = try CompactJWS.verify(token, using: try keys(key.publicKey), type: CompactJWS.genericType)
         }
     }
 
@@ -198,8 +213,9 @@ struct ES256RefusalTests {
         let token = try es256Token(
             header: #"{"alg":"ES384","typ":"JWT"}"#, payload: "{}", key: P256.Signing.PrivateKey())
 
-        #expect(throws: CompactJWS.Failure.signatureRejected) {
-            _ = try CompactJWS.verify(token, using: P384.Signing.PrivateKey().publicKey)
+        #expect(throws: SigningError.invalidSignature) {
+            _ = try CompactJWS.verify(
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType)
         }
     }
 
@@ -212,44 +228,45 @@ struct ES256RefusalTests {
             header: #"{"typ":"dpop+jwt","alg":"ES256","jwk":\#(p256JWK(key.publicKey))}"#,
             payload: #"{"htm":"GET","htu":"file:///resource","iat":1,"jti":"a"}"#, key: key)
 
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm("ES256")) {
+        #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 
-    @Test("A proof declaring ES384 over a P-256 key has no usable key")
+    @Test("A proof declaring ES384 over a P-256 key is a key of another algorithm")
     func p256KeyUnderES384IsRefused() throws {
         let key = P256.Signing.PrivateKey()
         let proof = try es256Token(
             header: #"{"typ":"dpop+jwt","alg":"ES384","jwk":\#(p256JWK(key.publicKey))}"#,
             payload: "{}", key: key)
 
-        #expect(throws: DPoPProof.Failure.missingKey) {
+        // A P-256 JWK used to be unreadable here. It is now read as what it is, and refused
+        // for the disagreement between the header and the key.
+        #expect(throws: SigningError.algorithmKeyMismatch) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 
     @Test("A JWK that names P-384 with 32-byte coordinates has no usable key")
-    func shortCoordinatesAreRefused() {
-        let short = CompactJWS.base64URL(Data(repeating: 1, count: 32))
-        let jwk: [String: Any] = ["kty": "EC", "crv": "P-384", "x": short, "y": short]
+    func shortCoordinatesAreRefused() throws {
+        let short = Base64URL.encode(Data(repeating: 1, count: 32))
+        let jwk = #"{"crv":"P-384","kty":"EC","x":"\#(short)","y":"\#(short)"}"#
+        let proof = try es256Token(
+            header: #"{"typ":"dpop+jwt","alg":"ES384","jwk":\#(jwk)}"#, payload: "{}",
+            key: P256.Signing.PrivateKey())
 
         #expect(throws: DPoPProof.Failure.missingKey) {
-            _ = try DPoPProof.publicKey(from: jwk)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 
-    @Test("A P-256 JWK has no usable key")
-    func p256JWKIsRefused() {
-        let raw = P256.Signing.PrivateKey().publicKey.rawRepresentation
-        let jwk: [String: Any] = [
-            "kty": "EC", "crv": "P-256",
-            "x": CompactJWS.base64URL(raw.prefix(32)),
-            "y": CompactJWS.base64URL(raw.suffix(32))
-        ]
+    @Test("A proof with no jwk has no usable key")
+    func absentJWKIsRefused() throws {
+        let proof = try es256Token(
+            header: #"{"typ":"dpop+jwt","alg":"ES384"}"#, payload: "{}", key: P256.Signing.PrivateKey())
 
         #expect(throws: DPoPProof.Failure.missingKey) {
-            _ = try DPoPProof.publicKey(from: jwk)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 }

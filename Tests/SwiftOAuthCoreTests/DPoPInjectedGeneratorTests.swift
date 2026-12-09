@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// `DPoPProof.create(…generator:)` draws the proof's identifier from the generator it is given.
@@ -10,7 +12,11 @@ import Testing
 @Suite("RFC 9449 — a proof's identifier comes from the injected generator")
 struct DPoPInjectedGeneratorTests {
 
-    private let key = P384.Signing.PrivateKey()
+    private let key: ECDSAP384Signer
+
+    init() throws {
+        key = try ECDSAP384Signer.generate()
+    }
 
     private func identifier(seed: UInt64) throws -> String {
         let url = try #require(URL(string: "https://api.example.com/resource"))

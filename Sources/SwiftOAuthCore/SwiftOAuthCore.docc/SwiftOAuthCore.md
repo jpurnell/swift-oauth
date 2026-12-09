@@ -28,13 +28,16 @@ alone. ``PKCE/generateCodeChallenge(verifier:method:)`` and
 ``PKCE/verifyCodeChallenge(verifier:challenge:method:)`` are the same code, called
 from both ends.
 
-### One signature algorithm
+### Signatures come from SwiftSigning
 
-``CompactJWS`` signs and verifies with ES384, ECDSA over P-384 with SHA-384, and with nothing
-else. ``DPoPProof`` and the provider's request objects are built on it, so they share that
-one algorithm. A header's `alg` is read only to refuse a token that declares anything else,
-ES256 included; it never selects how a token is verified, which is what keeps `alg: none`
-and algorithm confusion out of reach.
+``CompactJWS`` has no JWS implementation of its own: the header, base64url, the signing input and
+the signature encodings are SwiftSigning's `JWSSigner` and `JWSVerifier`. What this module adds is
+policy. ``CompactJWS/policy`` accepts ES384 through ``CompactJWS/es384RemovalDate`` and ML-DSA-87
+where the process can verify it, and nothing else, ES256 included. A header's `alg` selects
+nothing by itself, which is what keeps `alg: none` and algorithm confusion out of reach. The
+token's type is enforced: ``DPoPProof`` requires `dpop+jwt`, and the provider's request objects
+require `oauth-authz-req+jwt`. It signs ES384 unless a host passes another signer.
+``CompactJWS/verifiableAlgorithms(now:)`` is what a server advertises.
 
 The thumbprint a DPoP-bound token carries, ``DPoPProof/thumbprint(of:)``, is still a SHA-256:
 RFC 9449 defines it that way, whatever curve the key is on.

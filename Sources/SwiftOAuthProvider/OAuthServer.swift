@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSigning
 import SwiftOAuthCore
 
 /// OAuth 2.0 Authorization Server implementation
@@ -356,9 +357,10 @@ public actor OAuthServer {
             pushedAuthorizationRequestEndpoint: served.pushedAuthorizationRequest,
             deviceAuthorizationEndpoint: served.deviceAuthorization,
             // Advertised only by a deployment that honours proofs. The algorithms are this
-            // package's — `CompactJWS` accepts ES384 and nothing else — but *whether* a proof
-            // is accepted at all is the consumer's request handling.
-            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? [CompactJWS.algorithm] : nil
+            // package's, and are exactly the ones `verifyDPoPProof` accepts on this process
+            // today: ML-DSA-87 where it can be verified here, ES384 until its removal date.
+            // *Whether* a proof is accepted at all is the consumer's request handling.
+            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? CompactJWS.verifiableAlgorithms() : nil
         )
     }
 
@@ -1654,7 +1656,7 @@ public actor OAuthServer {
         do {
             verified = try DPoPProof.verify(proof, method: method, url: url, now: now)
         } catch {
-            throw DPoPProofError.invalidProof("The DPoP proof did not verify: \(error)")
+            throw DPoPProofError.invalidProof("The DPoP proof did not verify: \(Self.reason(error))")
         }
         // A proof is acceptable until `iat` plus the skew allowance; the record need not
         // outlive that, and a proof older than it fails verification before reaching here.
@@ -1664,6 +1666,27 @@ public actor OAuthServer {
             throw DPoPProofError.replayed
         }
         return verified
+    }
+
+    /// Why a proof did not verify, in words a client can act on.
+    ///
+    /// An algorithm is named by its JOSE name: a client told that `ES256` is not accepted knows
+    /// what to change, and one told that the key is missing does not.
+    private static func reason(_ error: any Error) -> String {
+        switch error {
+        case SigningError.algorithmNotAllowed(let algorithm):
+            return "the algorithm \(algorithm.rawValue) is not accepted"
+        case SigningError.interimAlgorithmExpired(let algorithm):
+            return "the algorithm \(algorithm.rawValue) is no longer accepted"
+        case SigningError.algorithmUnavailableOnThisPlatform(let algorithm):
+            return "the algorithm \(algorithm.rawValue) cannot be verified by this server"
+        case SigningError.unrecognizedAlgorithm:
+            return "the proof names no algorithm this server knows"
+        case DPoPProof.Failure.wrongType(let found):
+            return "the token's type is \(found ?? "absent"), not \(DPoPProof.type)"
+        default:
+            return "\(error)"
+        }
     }
 
     // MARK: - Token Revocation
@@ -2035,9 +2058,9 @@ public struct ServedCapabilities: Sendable, Equatable {
     /// way to test it before relying on it — it obtains a bound token first, and discovers the
     /// truth when the request it was designed for is turned away.
     ///
-    /// Whether, not which: the algorithms are this package's to state, since `CompactJWS`
-    /// accepts ES384 and nothing else. A consumer choosing the list could advertise one this
-    /// package refuses.
+    /// Whether, not which: the algorithms are this package's to state, since
+    /// `CompactJWS.verifiableAlgorithms` is what a proof is verified against. A consumer
+    /// choosing the list could advertise one this package refuses.
     public let honoursDPoPProofs: Bool
 
     /// The deployment every consumer of this package has: the authorization code and refresh

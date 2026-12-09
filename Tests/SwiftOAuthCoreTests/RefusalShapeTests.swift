@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 
 /// What a verifier says about each kind of malformed input, pinned to the exact refusal.
@@ -14,88 +16,94 @@ struct RefusalShapeTests {
     private let key = P384.Signing.PrivateKey()
 
     private func segment(_ text: String) -> String {
-        CompactJWS.base64URL(Data(text.utf8))
+        Base64URL.encode(Data(text.utf8))
     }
+
+    private func record() throws -> PublicKeyRecord {
+        try PublicKeyRecord(algorithm: .ecdsaP384SHA384, encodedPublicKey: key.publicKey.x963Representation)
+    }
+
+    private func keys() throws -> KeyRing { try KeyRing([try record()]) }
 
     /// A token with a real signature over exactly the header and payload given.
     private func signed(header: String, payload: String) throws -> String {
         let input = "\(segment(header)).\(segment(payload))"
         let signature = try key.signature(for: Data(input.utf8))
-        return "\(input).\(CompactJWS.base64URL(signature.rawRepresentation))"
+        return "\(input).\(Base64URL.encode(signature.rawRepresentation))"
     }
 
-    private func dpopHeader(typ: String = "dpop+jwt", jwk: String? = nil) -> String {
-        #"{"alg":"ES384","typ":"\#(typ)","jwk":\#(jwk ?? DPoPProof.jwk(for: key.publicKey))}"#
+    private func dpopHeader(typ: String = "dpop+jwt", jwk: String? = nil) throws -> String {
+        #"{"alg":"ES384","typ":"\#(typ)","jwk":\#(try jwk ?? JSONWebKey(try record()).canonicalJSON)}"#
     }
 
     private let url = URL(fileURLWithPath: "/resource")
 
     // MARK: - CompactJWS
 
-    @Test("A header that is not JSON is an unsupported algorithm")
+    @Test("A header that is not JSON is a malformed token")
     func headerNotJSON() throws {
         let token = try signed(header: "not json", payload: "{}")
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm(nil)) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        #expect(throws: SigningError.malformedJWS) {
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
-    @Test("A header that is a JSON array is an unsupported algorithm")
+    @Test("A header that is a JSON array is a malformed token")
     func headerNotObject() throws {
         let token = try signed(header: #"["ES384"]"#, payload: "{}")
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm(nil)) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        #expect(throws: SigningError.malformedJWS) {
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
-    @Test("A header with no alg is an unsupported algorithm")
+    @Test("A header with no alg names no algorithm")
     func headerWithoutAlg() throws {
         let token = try signed(header: #"{"typ":"JWT"}"#, payload: "{}")
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm(nil)) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        #expect(throws: SigningError.unrecognizedAlgorithm) {
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
     @Test("A signature of the wrong length is a rejected signature")
     func shortSignature() {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
-        let token = "\(input).\(CompactJWS.base64URL(Data(repeating: 7, count: 10)))"
-        #expect(throws: CompactJWS.Failure.signatureRejected) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        let token = "\(input).\(Base64URL.encode(Data(repeating: 7, count: 10)))"
+        #expect(throws: SigningError.invalidSignature) {
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
     @Test("A signature of the right length that is no signature is a rejected signature")
     func zeroSignature() {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
-        let token = "\(input).\(CompactJWS.base64URL(Data(repeating: 0, count: 96)))"
-        #expect(throws: CompactJWS.Failure.signatureRejected) {
-            _ = try CompactJWS.verify(token, using: key.publicKey)
+        let token = "\(input).\(Base64URL.encode(Data(repeating: 0, count: 96)))"
+        #expect(throws: SigningError.invalidSignature) {
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
         }
     }
 
     // MARK: - DPoP
 
-    @Test("A proof whose header is not JSON is a malformed header")
+    @Test("A proof whose header is not JSON is a malformed token")
     func dpopHeaderNotJSON() throws {
         let proof = try signed(header: "garbage", payload: "{}")
-        #expect(throws: DPoPProof.Failure.malformedHeader) {
+        #expect(throws: SigningError.malformedJWS) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 
-    @Test("A proof whose header is a JSON array is a malformed header")
+    @Test("A proof whose header is a JSON array is a malformed token")
     func dpopHeaderNotObject() throws {
         let proof = try signed(header: "[1,2]", payload: "{}")
-        #expect(throws: DPoPProof.Failure.malformedHeader) {
+        #expect(throws: SigningError.malformedJWS) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
 
-    @Test("A proof that does not declare dpop+jwt is a malformed header")
+    @Test("A proof that does not declare dpop+jwt is the wrong type, and says what it found")
     func dpopWrongType() throws {
-        let proof = try signed(header: dpopHeader(typ: "JWT"), payload: "{}")
-        #expect(throws: DPoPProof.Failure.malformedHeader) {
+        let proof = try signed(header: try dpopHeader(typ: "JWT"), payload: "{}")
+        #expect(throws: DPoPProof.Failure.wrongType(found: "JWT")) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
@@ -105,9 +113,9 @@ struct RefusalShapeTests {
     /// `missingKey` or `signatureRejected`. That it is refused does not.
     @Test("A proof whose key is not a point on the curve is refused")
     func dpopOffCurveKey() throws {
-        let x = CompactJWS.base64URL(Data(repeating: 1, count: 48))
+        let x = Base64URL.encode(Data(repeating: 1, count: 48))
         let jwk = #"{"kty":"EC","crv":"P-384","x":"\#(x)","y":"\#(x)"}"#
-        let proof = try signed(header: dpopHeader(jwk: jwk), payload: "{}")
+        let proof = try signed(header: try dpopHeader(jwk: jwk), payload: "{}")
         #expect(throws: (any Error).self) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
@@ -115,7 +123,7 @@ struct RefusalShapeTests {
 
     @Test("A proof whose claims are not JSON is malformed claims")
     func dpopClaimsNotJSON() throws {
-        let proof = try signed(header: dpopHeader(), payload: "not json")
+        let proof = try signed(header: try dpopHeader(), payload: "not json")
         #expect(throws: DPoPProof.Failure.malformedClaims) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
@@ -123,7 +131,7 @@ struct RefusalShapeTests {
 
     @Test("A proof whose claims are a JSON array is malformed claims")
     func dpopClaimsNotObject() throws {
-        let proof = try signed(header: dpopHeader(), payload: "[]")
+        let proof = try signed(header: try dpopHeader(), payload: "[]")
         #expect(throws: DPoPProof.Failure.malformedClaims) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
@@ -131,7 +139,7 @@ struct RefusalShapeTests {
 
     @Test("A proof without a jti is malformed claims")
     func dpopClaimsWithoutIdentifier() throws {
-        let proof = try signed(header: dpopHeader(), payload: #"{"iat":1,"htm":"GET"}"#)
+        let proof = try signed(header: try dpopHeader(), payload: #"{"iat":1,"htm":"GET"}"#)
         #expect(throws: DPoPProof.Failure.malformedClaims) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
@@ -140,12 +148,9 @@ struct RefusalShapeTests {
     @Test("JWK coordinates that are a real point yield that key")
     func jwkCoordinates() throws {
         let valid = key.publicKey.rawRepresentation
-        let good: [String: Any] = [
-            "kty": "EC", "crv": "P-384",
-            "x": CompactJWS.base64URL(valid.prefix(48)),
-            "y": CompactJWS.base64URL(valid.suffix(48))
-        ]
-        #expect((try DPoPProof.publicKey(from: good)).rawRepresentation == valid)
+        let good = #"{"kty":"EC","crv":"P-384","x":"\#(Base64URL.encode(valid.prefix(48)))","y":"\#(Base64URL.encode(valid.suffix(48)))"}"#
+        // The key is SwiftSigning's to rebuild now; it holds the point with its 0x04 tag.
+        #expect(try JSONWebKey(json: Data(good.utf8)).record.publicKey == Data([0x04]) + valid)
     }
 
     // MARK: - Introspection `aud`

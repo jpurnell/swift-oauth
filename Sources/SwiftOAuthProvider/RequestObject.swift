@@ -1,11 +1,22 @@
-import Foundation
-import Crypto
+public import Foundation
+public import SwiftSigning
+import SwiftSigningCrypto
 import SwiftOAuthCore
 
 /// An authorization request carried as a signed JWT — RFC 9101.
 ///
-/// The signature is ES384 and nothing else, as `CompactJWS` verifies it: a request object
+/// The signature is verified through SwiftSigning under `CompactJWS.policy`: ES384 until its
+/// removal date, ML-DSA-87 where this process can verify it, and nothing else. A request object
 /// signed with another algorithm, ES256 included, is refused.
+///
+/// ## The type
+///
+/// RFC 9101 does not require a `typ`. Section 10.8 recommends `oauth-authz-req+jwt` as the way
+/// to stop a JWT made for one purpose being used for another, and warns that requiring it
+/// "will break most existing deployments, as existing clients are already commonly using
+/// untyped Request Objects". So ``type`` is what this package writes and what ``verify(_:clientId:issuer:using:acceptingEarlierTokens:now:)``
+/// requires; an untyped object, or one typed `JWT`, is accepted only while
+/// `acceptingEarlierTokens` is on; and any other type, a DPoP proof's included, is always refused.
 ///
 /// PAR (RFC 9126) hides the request's parameters from the browser. JAR proves who wrote them.
 /// They compose and neither replaces the other: a pushed request is opaque but unsigned, and a
@@ -35,6 +46,9 @@ public struct RequestObject: Sendable, Equatable {
     /// How that challenge was derived.
     public let codeChallengeMethod: String?
 
+    /// The `typ` of a request object — RFC 9101 §10.8, registered in §9.4.1.
+    public static let type = "oauth-authz-req+jwt"
+
     /// What can be wrong with a request object.
     public enum Failure: Error, Equatable {
         /// The claims were not a JSON object.
@@ -61,19 +75,29 @@ public struct RequestObject: Sendable, Equatable {
     ///   - issuer: This server's identifier, which the object's `aud` must contain. Without
     ///     this check a request object addressed to a different authorization server is
     ///     replayable against this one.
-    ///   - key: The client's P-384 public key.
+    ///   - keys: The client's registered public keys. A ring, so that a client can hold two
+    ///     during a rotation.
+    ///   - acceptingEarlierTokens: Whether an object with no `kid`, and with a `typ` of `JWT`
+    ///     or none, is also accepted, as this package wrote them through 1.0.0-beta.17 and as
+    ///     clients without explicit typing still do. On by default in this release only; the
+    ///     next release turns the default off.
+    ///   - now: The time at which `exp` and the algorithm's removal date are judged.
     /// - Returns: The verified parameters.
-    /// - Throws: `CompactJWS.Failure` if the signature is not good or the object declares an
-    ///   algorithm other than ES384, or ``Failure`` if a claim
-    ///   is wrong. Either way the caller gets nothing usable — there is no partial result.
+    /// - Throws: `SigningError` if the signature is not good or the object declares an
+    ///   algorithm that is not accepted, `CompactJWS.Failure.wrongType` if it is another kind
+    ///   of token, or ``Failure`` if a claim is wrong. Either way the caller gets nothing
+    ///   usable — there is no partial result.
     public static func verify(
         _ token: String,
         clientId: String,
         issuer: String,
-        using key: P384.Signing.PublicKey
+        using keys: KeyRing,
+        acceptingEarlierTokens: Bool = true,
+        now: Date = Date()
     ) throws -> RequestObject {
-        // Signature first. Nothing below this line runs for a token that does not verify.
-        let payload = try CompactJWS.verify(token, using: key)
+        // Signature and type first. Nothing below this line runs for a token that fails either.
+        let payload = try CompactJWS.verify(
+            token, using: keys, type: type, acceptingEarlierTokens: acceptingEarlierTokens, now: now)
 
         let parsed: Any
         do {
@@ -98,7 +122,7 @@ public struct RequestObject: Sendable, Equatable {
         guard audiences.contains(issuer) else { throw Failure.wrongAudience }
 
         if let expiry = claims["exp"] as? TimeInterval {
-            guard Date(timeIntervalSince1970: expiry) > Date() else { throw Failure.expired }
+            guard Date(timeIntervalSince1970: expiry) > now else { throw Failure.expired }
         }
 
         guard let redirectUri = claims["redirect_uri"] as? String else {

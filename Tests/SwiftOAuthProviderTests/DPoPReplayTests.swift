@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 @testable import SwiftOAuthProvider
 
@@ -78,13 +80,13 @@ struct DPoPReplayTests {
     @Test("A fresh proof is accepted by the server", arguments: StoreKind.allCases)
     func freshProofIsAccepted(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let key = P384.Signing.PrivateKey()
+        let key = try ECDSAP384Signer.generate()
         let now = Date()
         let proof = try DPoPProof.create(method: "GET", url: url, using: key, issuedAt: now)
 
         let verified = try await server.verifyDPoPProof(proof, method: "GET", url: url, now: now)
 
-        #expect(verified.thumbprint == DPoPProof.thumbprint(of: key.publicKey))
+        #expect(verified.thumbprint == (try DPoPProof.thumbprint(of: key.publicKey)))
     }
 
     @Test("A replayed proof is refused with invalid_dpop_proof", arguments: StoreKind.allCases)
@@ -92,7 +94,7 @@ struct DPoPReplayTests {
         let (server, _) = try await makeServer(kind)
         let now = Date()
         let proof = try DPoPProof.create(
-            method: "GET", url: url, using: P384.Signing.PrivateKey(), issuedAt: now)
+            method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         _ = try await server.verifyDPoPProof(proof, method: "GET", url: url, now: now)
 
         do {
@@ -112,7 +114,7 @@ struct DPoPReplayTests {
         let (server, _) = try await makeServer(kind)
         let now = Date()
         let proof = try DPoPProof.create(
-            method: "GET", url: url, using: P384.Signing.PrivateKey(), issuedAt: now)
+            method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
 
         do {
             // Made for GET, presented for POST: §4.3 `htm`.
@@ -129,7 +131,7 @@ struct DPoPReplayTests {
         let (server, _) = try await makeServer(kind)
         let now = Date()
         let proof = try DPoPProof.create(
-            method: "GET", url: url, using: P384.Signing.PrivateKey(), issuedAt: now)
+            method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         _ = try? await server.verifyDPoPProof(proof, method: "POST", url: url, now: now)
 
         // The refusal above was for the method, so the right request must still be honoured.
@@ -141,7 +143,7 @@ struct DPoPReplayTests {
           arguments: StoreKind.allCases)
     func sameIdentifierAfterTheWindow(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let key = P384.Signing.PrivateKey()
+        let key = try ECDSAP384Signer.generate()
         let first = Date(timeIntervalSince1970: 1_800_000_000)
         let later = first.addingTimeInterval(2 * DPoPProof.acceptableClockSkew + 1)
         var g1 = RepeatingGenerator()
@@ -160,7 +162,7 @@ struct DPoPReplayTests {
         let (server, _) = try await makeServer(kind)
         let now = Date()
         let proof = try DPoPProof.create(
-            method: "GET", url: url, using: P384.Signing.PrivateKey(), issuedAt: now)
+            method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         let target = url
         let winners = await withTaskGroup(of: Bool.self) { group in
             for _ in 0..<10 {
@@ -184,16 +186,16 @@ struct DPoPReplayTests {
         let now = Date()
         let key = P256.Signing.PrivateKey()
         let raw = key.publicKey.rawRepresentation
-        let x = CompactJWS.base64URL(raw.prefix(32))
-        let y = CompactJWS.base64URL(raw.suffix(32))
+        let x = Base64URL.encode(raw.prefix(32))
+        let y = Base64URL.encode(raw.suffix(32))
         let header = #"{"typ":"dpop+jwt","alg":"ES256","jwk":{"crv":"P-256","kty":"EC","x":"\#(x)","y":"\#(y)"}}"#
         let claims = try JSONSerialization.data(withJSONObject: [
             "htm": "GET", "htu": url.absoluteString,
             "iat": Int(now.timeIntervalSince1970), "jti": "es256-proof"
         ] as [String: Any])
-        let input = "\(CompactJWS.base64URL(Data(header.utf8))).\(CompactJWS.base64URL(claims))"
+        let input = "\(Base64URL.encode(Data(header.utf8))).\(Base64URL.encode(claims))"
         let signature = try key.signature(for: Data(input.utf8))
-        let proof = "\(input).\(CompactJWS.base64URL(signature.rawRepresentation))"
+        let proof = "\(input).\(Base64URL.encode(signature.rawRepresentation))"
 
         do {
             _ = try await server.verifyDPoPProof(proof, method: "GET", url: url, now: now)

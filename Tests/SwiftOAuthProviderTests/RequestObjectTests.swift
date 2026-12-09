@@ -1,6 +1,8 @@
 import Foundation
 import Crypto
 import Testing
+import SwiftSigning
+import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 @testable import SwiftOAuthProvider
 
@@ -17,11 +19,17 @@ import Testing
 @Suite("RFC 9101 — request objects")
 struct RequestObjectTests {
 
-    private let key = P384.Signing.PrivateKey()
+    private let key: ECDSAP384Signer
+
+    init() throws {
+        key = try ECDSAP384Signer.generate()
+    }
+
+    private func keys(_ signer: ECDSAP384Signer) throws -> KeyRing { try KeyRing([signer.publicKey]) }
 
     private func signedRequest(_ claims: [String: Any]) throws -> String {
         let payload = try JSONSerialization.data(withJSONObject: claims)
-        return try CompactJWS.sign(payload: payload, using: key)
+        return try CompactJWS.sign(payload: payload, using: key, type: RequestObject.type)
     }
 
     /// A valid request object yields its parameters.
@@ -35,7 +43,7 @@ struct RequestObjectTests {
 
         let request = try RequestObject.verify(
             token, clientId: "client-1", issuer: "https://mcp.example.com",
-            using: key.publicKey)
+            using: try keys(key))
 
         #expect(request.scope == "read")
         #expect(request.state == "xyz")
@@ -48,7 +56,7 @@ struct RequestObjectTests {
     /// parameters here has built a signature an attacker can simply omit.
     @Test("A request object with a bad signature is refused, never fallen back from")
     func badSignatureIsRefused() throws {
-        let otherKey = P384.Signing.PrivateKey()
+        let otherKey = try ECDSAP384Signer.generate()
         let token = try signedRequest([
             "iss": "client-1", "aud": "https://mcp.example.com",
             "client_id": "client-1", "redirect_uri": "https://app.example.com/callback",
@@ -58,7 +66,7 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: otherKey.publicKey)
+                using: try keys(otherKey))
         }
     }
 
@@ -74,7 +82,7 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: key.publicKey)
+                using: try keys(key))
         }
     }
 
@@ -90,7 +98,7 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: key.publicKey)
+                using: try keys(key))
         }
     }
 
@@ -109,7 +117,7 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: key.publicKey)
+                using: try keys(key))
         }
     }
 
@@ -125,7 +133,7 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: key.publicKey)
+                using: try keys(key))
         }
     }
 
@@ -140,7 +148,7 @@ struct RequestObjectTests {
 
         let request = try RequestObject.verify(
             token, clientId: "client-1", issuer: "https://mcp.example.com",
-            using: key.publicKey)
+            using: try keys(key))
 
         #expect(request.redirectUri == "https://app.example.com/callback")
     }
@@ -154,14 +162,14 @@ struct RequestObjectTests {
             "client_id": "client-1", "redirect_uri": "https://app.example.com/callback"
         ])
         let header = Data(#"{"alg":"ES256","typ":"JWT"}"#.utf8)
-        let input = "\(CompactJWS.base64URL(header)).\(CompactJWS.base64URL(payload))"
+        let input = "\(Base64URL.encode(header)).\(Base64URL.encode(payload))"
         let signature = try P256.Signing.PrivateKey().signature(for: Data(input.utf8))
-        let token = "\(input).\(CompactJWS.base64URL(signature.rawRepresentation))"
+        let token = "\(input).\(Base64URL.encode(signature.rawRepresentation))"
 
-        #expect(throws: CompactJWS.Failure.unsupportedAlgorithm("ES256")) {
+        #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: key.publicKey)
+                using: try keys(key))
         }
     }
 }
