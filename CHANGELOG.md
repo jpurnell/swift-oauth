@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.20] — 2026-12-09
+
+Wording only; no behaviour changed. The tests that prove private-range addresses are refused now
+say, line by line, why those literals are there. Documentation that quoted the cloud metadata
+address now names the range in words, and the licence line in the README and changelog points at
+`LICENSE` instead of repeating the notice.
+
 ## [1.0.0-beta.19] — 2026-12-09
 
 Two issues fixed: the consent page is no longer cacheable or frameable (#4), and the clock passed
@@ -2213,7 +2220,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.19...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.20...HEAD
+[1.0.0-beta.20]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.19...v1.0.0-beta.20
 [1.0.0-beta.19]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...v1.0.0-beta.19
 [1.0.0-beta.18]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.17...v1.0.0-beta.18
 [1.0.0-beta.17]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.16...v1.0.0-beta.17
