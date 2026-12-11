@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.21] — 2026-12-11
+
+SwiftIdentity range widened to admit 1.0.0; no code change. The dependency was `from: "0.11.0"`,
+which SwiftPM reads as below 1.0.0, so an application could not resolve SwiftIdentity 1.0.0 beside
+this package. It is now `"0.11.0"..<"2.0.0"`. SwiftIdentity 1.0.0 is a promotion of 0.16.0 with the
+same behaviour and API.
+
 ## [1.0.0-beta.20] — 2026-12-09
 
 Wording only; no behaviour changed. The tests that prove private-range addresses are refused now
@@ -2220,7 +2227,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.20...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.21...HEAD
+[1.0.0-beta.21]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.20...v1.0.0-beta.21
 [1.0.0-beta.20]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.19...v1.0.0-beta.20
 [1.0.0-beta.19]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...v1.0.0-beta.19
 [1.0.0-beta.18]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.17...v1.0.0-beta.18
