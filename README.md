@@ -78,7 +78,8 @@ consume someone else's, `SwiftOAuthMTLS` only for RFC 8705, `SwiftOAuthIdentity`
 access tokens to [SwiftIdentity](https://github.com/jpurnell/swift-identity) subjects.
 
 **SwiftPM resolves every dependency of this package for every consumer**, whichever product you
-link: AsyncHTTPClient (for `SwiftOAuthMTLS`) and `swift-identity` (for `SwiftOAuthIdentity`)
+link: AsyncHTTPClient (for `SwiftOAuthMTLS`) and `swift-identity` 1.0.0 or later within 1.x
+(`from: "1.0.0"`, for `SwiftOAuthIdentity`)
 are downloaded and pinned either way, and compiled and linked only if you use the product that
 needs them. [SwiftSigning](https://github.com/jpurnell/SwiftSigning) is linked by every half: it
 is the JWS implementation behind DPoP proofs and request objects, and it sets the swift-crypto

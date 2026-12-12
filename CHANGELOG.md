@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.24] — 2026-12-12
+
+SwiftIdentity is now `from: "1.0.0"`; no code change. It was the dual range `"0.11.0"..<"2.0.0"`
+that beta.21 introduced so an application could resolve 1.0.0 beside this package. 1.0.0 is tagged,
+so the 0.x half of the range goes: this package no longer resolves a SwiftIdentity below 1.0.0.
+
+### Changed
+
+- **`swift-identity` is `from: "1.0.0"`** (it was `"0.11.0"..<"2.0.0"`). Resolved against the real
+  1.0.0 tag with no local override: swift-identity 1.0.0, SwiftSigning 1.0.0. `Package.resolved`
+  moves with it, and a full `swift package update` also moved floated dependencies (swift-nio
+  2.106.0, swift-nio-ssl 2.38.1, swift-certificates 1.22.0, swift-log 1.18.0, among others).
+- `swift build` is clean and `swift test` passes 156 tests in 31 suites against exactly those pins.
+
 ## [1.0.0-beta.23] — 2026-12-12
 
 `acceptingEarlierTokens` is now **off by default**. This is the flip beta.18 promised ("on by default
@@ -2285,7 +2299,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...HEAD
+[1.0.0-beta.24]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...v1.0.0-beta.24
 [1.0.0-beta.23]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.22...v1.0.0-beta.23
 [1.0.0-beta.22]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.21...v1.0.0-beta.22
 [1.0.0-beta.21]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.20...v1.0.0-beta.21
