@@ -50,7 +50,7 @@ struct RequestObjectSeamTests {
     func proofIsNotARequestObject(earlier: Bool) throws {
         let signer = try ECDSAP384Signer.generate()
         let token = try CompactJWS.sign(payload: try payload(), using: signer, type: DPoPProof.type)
-        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt", found: "dpop+jwt")) {
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try verify(token, keys: try KeyRing([signer.publicKey]), earlier: earlier)
         }
     }
@@ -61,7 +61,7 @@ struct RequestObjectSeamTests {
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: try payload(), using: signer, type: CompactJWS.genericType)
         #expect(try verify(token, keys: keys).redirectUri == "https://app.example.com/callback")
-        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt", found: "JWT")) {
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try verify(token, keys: keys, earlier: false)
         }
     }

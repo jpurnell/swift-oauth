@@ -27,8 +27,9 @@ public import SwiftSigningCrypto
 ///
 /// A JWS has no field that says what it is *for* except `typ`. ``verify(_:using:type:acceptingEarlierTokens:now:)``
 /// therefore takes the type the caller requires and refuses a good signature over anything
-/// else with ``Failure/wrongType(expected:found:)``: a DPoP proof is not a request object, even
-/// when the same key made both.
+/// else with ``Failure/wrongType(expected:)``: a DPoP proof is not a request object, even
+/// when the same key made both. The comparison is SwiftSigning's, which follows RFC 7515
+/// section 4.1.9: `dpop+jwt`, `DPoP+JWT` and `application/dpop+jwt` are one type.
 public enum CompactJWS {
 
     /// The algorithm this package signs with unless a host chooses another, as it appears in a
@@ -84,8 +85,9 @@ public enum CompactJWS {
     public enum Failure: Error, Equatable, Sendable {
         /// The signature was good and the token is of another kind than the one required.
         ///
-        /// `found` is the token's `typ`, or `nil` if it had none.
-        case wrongType(expected: String, found: String?)
+        /// The type found is not reported: it is text the sender chose, and the verifier reports no
+        /// text from a token.
+        case wrongType(expected: String)
     }
 
     /// A new ES384 signing key: what this package signs with unless a host chooses otherwise.
@@ -131,7 +133,7 @@ public enum CompactJWS {
     /// - Returns: The payload bytes, once the signature has verified and the type has been
     ///   checked. **Never** before.
     /// - Throws: `SigningError` naming the first check that failed, or
-    ///   ``Failure/wrongType(expected:found:)``.
+    ///   ``Failure/wrongType(expected:)``.
     public static func verify(
         _ token: String,
         using keys: KeyRing,
@@ -140,11 +142,14 @@ public enum CompactJWS {
         now: Date = Date()
     ) throws -> Data {
         let verifier = try JWSVerifier(keyRing: keys, acceptingTokensWithoutKeyIdentifier: acceptingEarlierTokens)
-        let verified = try verifier.verify(token, policy: policy, now: now)
-        let earlier = acceptingEarlierTokens && (verified.type == nil || verified.type == genericType)
-        guard verified.type == type || earlier else {
-            throw Failure.wrongType(expected: type, found: verified.type)
+        let required = JWSType(type)
+        let expected: JWSTypeRequirement = acceptingEarlierTokens
+            ? JWSTypeRequirement([required, .jwt], orUntyped: true)
+            : .exactly(required)
+        do {
+            return try verifier.verify(token, expectedType: expected, policy: policy, now: now).payload
+        } catch SigningError.unexpectedType {
+            throw Failure.wrongType(expected: type)
         }
-        return verified.payload
     }
 }

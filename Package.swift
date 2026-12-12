@@ -67,9 +67,9 @@ let package = Package(
         // 5.2.0, because SwiftSigning needs it: the first release with ML-DSA in `Crypto`.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
         // The one JWS implementation: header, base64url, signing input, signature encodings and
-        // the algorithm policy behind DPoP proofs and request objects. `upToNextMinor`, because
-        // it is a 0.x package whose minor versions may break source.
-        .package(url: "https://github.com/jpurnell/SwiftSigning.git", .upToNextMinor(from: "0.3.0")),
+        // the algorithm policy behind DPoP proofs and request objects. 1.0.0 is the first release
+        // that fixes its API, and it is the first with a required `typ` on verification.
+        .package(url: "https://github.com/jpurnell/SwiftSigning.git", from: "1.0.0"),
         // For mTLS only — RFC 8705. `URLSession` cannot answer a client-certificate challenge
         // on Linux: corelibs-foundation's `URLCredential` has no identity-based initialiser,
         // and its source says outright that there is no SecIdentity support. NIOSSL's

@@ -52,8 +52,9 @@ public enum DPoPProof {
     /// What can be wrong with a proof.
     public enum Failure: Error, Equatable {
         /// The proof verified and its `typ` is not `dpop+jwt`: it is some other kind of token.
-        /// `found` is the `typ` it carried, or `nil` if it had none.
-        case wrongType(found: String?)
+        /// The type found is not reported: it is text the sender chose. `application/dpop+jwt` and
+        /// `DPoP+JWT` are `dpop+jwt` (RFC 7515 section 4.1.9) and are not refused.
+        case wrongType
         /// The header carried no usable public key.
         case missingKey
         /// The claims were not a JSON object, or lacked a required one.
@@ -154,7 +155,11 @@ public enum DPoPProof {
         // the proof alone.
         let verified: VerifiedJWS
         do {
-            verified = try JWSVerifier.verifyWithEmbeddedKey(proof, policy: CompactJWS.policy, now: now)
+            verified = try JWSVerifier.verifyWithEmbeddedKey(
+                proof, expectedType: .exactly(JWSType(type)), policy: CompactJWS.policy, now: now)
+        } catch SigningError.unexpectedType {
+            // A good signature over another kind of token is not a proof.
+            throw Failure.wrongType
         } catch SigningError.unknownKeyIdentifier {
             // No `jwk` in the header: there is nothing to verify the proof against.
             throw Failure.missingKey
@@ -162,8 +167,6 @@ public enum DPoPProof {
             // A `jwk` that is not a public key this package can use, or that carries a private one.
             throw Failure.missingKey
         }
-        // Enforced, not offered: a good signature over another kind of token is not a proof.
-        guard verified.type == type else { throw Failure.wrongType(found: verified.type) }
         let payload = verified.payload
 
         let parsedClaims: Any

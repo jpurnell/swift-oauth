@@ -97,14 +97,14 @@ struct SigningSeamTests {
     func otherTypeIsNotAProof() throws {
         let signer = try ECDSAP384Signer.generate()
         let claims = Data(#"{"htm":"GET","htu":"\#(Self.resource)","iat":1562262616,"jti":"a"}"#.utf8)
-        for type in ["oauth-authz-req+jwt", "JWT", "DPOP+JWT", "application/dpop+jwt"] {
+        for type in ["oauth-authz-req+jwt", "JWT"] {
             let token = try signer.compactJWS(payload: claims, type: type, key: .embeddedPublicKey)
-            #expect(throws: DPoPProof.Failure.wrongType(found: type), "typ \(type)") {
+            #expect(throws: DPoPProof.Failure.wrongType, "typ \(type)") {
                 _ = try DPoPProof.verify(token, method: "GET", url: try url(), now: Date(timeIntervalSince1970: 1_562_262_616))
             }
         }
         let untyped = try signer.compactJWS(payload: claims, type: nil, key: .embeddedPublicKey)
-        #expect(throws: DPoPProof.Failure.wrongType(found: nil)) {
+        #expect(throws: DPoPProof.Failure.wrongType) {
             _ = try DPoPProof.verify(untyped, method: "GET", url: try url(), now: Date(timeIntervalSince1970: 1_562_262_616))
         }
         // The control: the same claims and key under the right type verify.
@@ -120,7 +120,7 @@ struct SigningSeamTests {
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: DPoPProof.type)
         for accepting in [true, false] {
-            #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt", found: "dpop+jwt")) {
+            #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
                 _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: accepting)
             }
         }
@@ -148,7 +148,7 @@ struct SigningSeamTests {
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: CompactJWS.genericType)
         #expect(throws: Never.self) { _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt") }
-        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt", found: "JWT")) {
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false)
         }
     }

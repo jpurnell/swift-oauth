@@ -1699,8 +1699,8 @@ public actor OAuthServer {
             return "the algorithm \(algorithm.rawValue) cannot be verified by this server"
         case SigningError.unrecognizedAlgorithm:
             return "the proof names no algorithm this server knows"
-        case DPoPProof.Failure.wrongType(let found):
-            return "the token's type is \(found ?? "absent"), not \(DPoPProof.type)"
+        case DPoPProof.Failure.wrongType:
+            return "the token's type is not \(DPoPProof.type)"
         default:
             return "\(error)"
         }

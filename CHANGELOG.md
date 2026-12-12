@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.22] — 2026-12-11
+
+Moves to SwiftSigning 1.0.0, which requires the caller to say what `typ` it expects when it verifies
+a JWS. Two public error cases change shape and one comparison gets looser, which is why this is a
+prerelease and not a patch.
+
+### Changed
+
+- **SwiftSigning is `from: "1.0.0"`** (it was `upToNextMinor(from: "0.3.0")`). 1.0.0 fixes its API.
+- **The type check is SwiftSigning's.** `DPoPProof.verify` and `CompactJWS.verify` pass the type they
+  require as `expectedType:`, and SwiftSigning refuses a token of another type after its signature has
+  verified. The legacy form (`acceptingEarlierTokens`: a `typ` of `JWT` or none) is the same set it was,
+  now expressed as `JWSTypeRequirement([required, .jwt], orUntyped: true)`.
+- **`DPoPProof.Failure.wrongType(found:)` is now `wrongType`, and
+  `CompactJWS.Failure.wrongType(expected:found:)` is now `wrongType(expected:)`.** The `typ` a token
+  carried is no longer reported: it is text the sender chose. A caller that logged `found` loses it.
+- **`application/dpop+jwt` and `DPoP+JWT` now verify as a DPoP proof**, and likewise for a request
+  object's type. They were refused. RFC 7515 section 4.1.9 says a recipient treats a `typ` with no `/`
+  as if `application/` were in front of it and compares media types without regard to case, and RFC
+  9068 section 4 accepts both spellings. A strict-equality caller who wants the old behaviour has no
+  option, and nothing in the standards supports one.
+
+`acceptingEarlierTokens` is still on by default. beta.18 said the next release would turn it off and
+three releases have not; this release does not either, so that a deployment that breaks can only be
+this change.
+
 ## [1.0.0-beta.21] — 2026-12-11
 
 SwiftIdentity range widened to admit 1.0.0; no code change. The dependency was `from: "0.11.0"`,

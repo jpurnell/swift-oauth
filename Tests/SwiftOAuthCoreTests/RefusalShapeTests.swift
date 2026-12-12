@@ -103,7 +103,7 @@ struct RefusalShapeTests {
     @Test("A proof that does not declare dpop+jwt is the wrong type, and says what it found")
     func dpopWrongType() throws {
         let proof = try signed(header: try dpopHeader(typ: "JWT"), payload: "{}")
-        #expect(throws: DPoPProof.Failure.wrongType(found: "JWT")) {
+        #expect(throws: DPoPProof.Failure.wrongType) {
             _ = try DPoPProof.verify(proof, method: "GET", url: url)
         }
     }
