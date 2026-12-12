@@ -69,7 +69,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 7, count: 10)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
         }
     }
 
@@ -78,7 +78,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 0, count: 96)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
         }
     }
 

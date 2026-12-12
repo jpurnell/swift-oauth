@@ -65,7 +65,7 @@ problem, which is what stops each caller reinventing them slightly differently.
 ## Installation
 
 ```swift
-.package(url: "https://github.com/jpurnell/swift-oauth.git", from: "1.0.0-beta.22")
+.package(url: "https://github.com/jpurnell/swift-oauth.git", from: "1.0.0-beta.23")
 ```
 
 A floor, not an exact pin: a `from:` range whose lower bound is itself a prerelease selects newer
@@ -88,7 +88,7 @@ Linux (CI runs `swift:6.2`).
 
 ## Status
 
-**1.0.0-beta.22.** The full OAuth 2.1 surface: authorization code with mandatory PKCE, refresh
+**1.0.0-beta.23.** The full OAuth 2.1 surface: authorization code with mandatory PKCE, refresh
 with rotation, client credentials, the device grant (RFC 8628), token exchange (RFC 8693),
 introspection (RFC 7662), revocation (RFC 7009), dynamic registration (RFC 7591), PAR (RFC
 9126), JAR (RFC 9101), DPoP (RFC 9449), mTLS-bound tokens (RFC 8705), resource indicators (RFC
@@ -99,8 +99,9 @@ no JWS, base64url or ECDSA code of its own for them. It signs **ES384** unless a
 signer, and it accepts **ES384 through 8 June 2027** and **ML-DSA-87** wherever the process can
 verify it (an Apple operating system from 26; refused as unavailable elsewhere, never downgraded).
 ES256 is refused. The token type is enforced: a proof must be `dpop+jwt`, a request object
-`oauth-authz-req+jwt`. For this release only, a request object with no `kid`, untyped or typed
-`JWT`, is still accepted by default (`acceptingEarlierTokens`); the next release turns that off.
+`oauth-authz-req+jwt`. A request object needs a `kid` and that
+type by default; since beta.23 one with no `kid`, untyped or typed `JWT`, is refused unless the
+caller passes `acceptingEarlierTokens: true`.
 
 ```swift
 import SwiftSigning
@@ -170,7 +171,7 @@ let who = await authenticator.authentication(for: [OAuthAccessToken(tokens.acces
 It fails closed, tells the caller nothing about why, and passes SwiftIdentity's conformance
 suite unchanged.
 
-906 tests as `swift test` counts them (a parameterised test counts once); the quality gate runs with no errors and no warnings. The move to SwiftSigning in beta.18 was built and tested on macOS only: SwiftSigning has not been built on Linux, so the Linux CI run for beta.18 is its first. SwiftSigning 1.0.0, which beta.22 requires, has since been built and tested on Linux x86_64 (all its tests pass); beta.22 itself was tested here on macOS only. Linux CI was green on the commit before beta.12 (the run for `266547c`), `SwiftOAuthIdentity` included; it runs again on the release push. 1.0.0-beta.8 did not build on Linux, because `swift-identity` 0.7.0 did not; beta.9 requires 0.7.1.
+910 tests as `swift test` counts them (a parameterised test counts once); the quality gate runs with no errors and no warnings. The move to SwiftSigning in beta.18 was built and tested on macOS only: SwiftSigning has not been built on Linux, so the Linux CI run for beta.18 is its first. SwiftSigning 1.0.0, which beta.22 requires, has since been built and tested on Linux x86_64 (all its tests pass); beta.22 itself was tested here on macOS only. Linux CI was green on the commit before beta.12 (the run for `266547c`), `SwiftOAuthIdentity` included; it runs again on the release push. 1.0.0-beta.8 did not build on Linux, because `swift-identity` 0.7.0 did not; beta.9 requires 0.7.1.
 
 Three adoptions exercised it rather than a test suite alone: a host application on the client half,
 SwiftMCPServer and SwiftMCPClient on the provider half. Eight defects in this package were found by a

@@ -128,38 +128,71 @@ struct SigningSeamTests {
 
     // MARK: - Tokens from before key identifiers
 
-    @Test("A token with no kid and typ JWT, as this package wrote them, is read only while that is asked for")
+    @Test("A token with no kid and typ JWT, as this package wrote them, is read only when it is asked for")
     func earlierTokens() throws {
         let keys = try Self.earlierKeys()
-        let payload = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt")
-        #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
-        #expect(throws: Never.self) {
-            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+        // The default is off: the missing key identifier is what is refused first.
+        #expect(throws: SigningError.unknownKeyIdentifier) {
+            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt")
         }
-        // Off: the missing key identifier is what is refused first.
         #expect(throws: SigningError.unknownKeyIdentifier) {
             _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false)
         }
+        // The opt-in still reads it.
+        let payload = try CompactJWS.verify(
+            Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+        #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
 
-    @Test("With the parameter off, a token that has a kid and the generic type is the wrong type")
+    @Test("By default a token typed JWT is the wrong type; with the opt-in it is accepted")
     func genericTypeNeedsTheParameter() throws {
         let signer = try ECDSAP384Signer.generate()
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: CompactJWS.genericType)
-        #expect(throws: Never.self) { _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt") }
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt")
+        }
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false)
         }
+        #expect(throws: Never.self) {
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+        }
+    }
+
+    @Test("By default an untyped token that has a kid is the wrong type; with the opt-in it is accepted")
+    func untypedNeedsTheParameter() throws {
+        let signer = try ECDSAP384Signer.generate()
+        let keys = try KeyRing([signer.publicKey])
+        let token = try signer.compactJWS(payload: Data("{}".utf8), type: nil, key: .derivedKeyID)
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt")
+        }
+        #expect(throws: Never.self) {
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+        }
+    }
+
+    @Test("A modern token, with a kid and the required type, verifies by default")
+    func modernTokenVerifiesByDefault() throws {
+        let signer = try ECDSAP384Signer.generate()
+        let keys = try KeyRing([signer.publicKey])
+        let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: "oauth-authz-req+jwt")
+        #expect(throws: Never.self) { _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt") }
     }
 
     @Test("A token with no kid is tried against both of two live keys")
     func earlierTokenWithTwoKeys() throws {
         let other = try ECDSAP384Signer.generate()
         let both = try Self.earlierKeys().adding(other.publicKey)
-        #expect(throws: Never.self) { _ = try CompactJWS.verify(Self.earlierToken, using: both, type: CompactJWS.genericType) }
+        #expect(throws: Never.self) {
+            _ = try CompactJWS.verify(
+                Self.earlierToken, using: both, type: CompactJWS.genericType, acceptingEarlierTokens: true)
+        }
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(Self.earlierToken, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(
+                Self.earlierToken, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType,
+                acceptingEarlierTokens: true)
         }
     }
 

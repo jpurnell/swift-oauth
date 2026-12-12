@@ -15,8 +15,8 @@ import SwiftOAuthCore
 /// to stop a JWT made for one purpose being used for another, and warns that requiring it
 /// "will break most existing deployments, as existing clients are already commonly using
 /// untyped Request Objects". So ``type`` is what this package writes and what ``verify(_:clientId:issuer:using:acceptingEarlierTokens:now:)``
-/// requires; an untyped object, or one typed `JWT`, is accepted only while
-/// `acceptingEarlierTokens` is on; and any other type, a DPoP proof's included, is always refused.
+/// requires; an untyped object, or one typed `JWT`, is accepted only when
+/// `acceptingEarlierTokens` is turned on (it is off by default); and any other type, a DPoP proof's included, is always refused.
 ///
 /// PAR (RFC 9126) hides the request's parameters from the browser. JAR proves who wrote them.
 /// They compose and neither replaces the other: a pushed request is opaque but unsigned, and a
@@ -79,8 +79,9 @@ public struct RequestObject: Sendable, Equatable {
     ///     during a rotation.
     ///   - acceptingEarlierTokens: Whether an object with no `kid`, and with a `typ` of `JWT`
     ///     or none, is also accepted, as this package wrote them through 1.0.0-beta.17 and as
-    ///     clients without explicit typing still do. On by default in this release only; the
-    ///     next release turns the default off.
+    ///     clients without explicit typing still do. **Off by default** since 1.0.0-beta.23: an
+    ///     object then needs a `kid` and the registered `typ`. Pass `true` to keep reading
+    ///     clients that sign without them.
     ///   - now: The time at which `exp` and the algorithm's removal date are judged.
     /// - Returns: The verified parameters.
     /// - Throws: `SigningError` if the signature is not good or the object declares an
@@ -92,7 +93,7 @@ public struct RequestObject: Sendable, Equatable {
         clientId: String,
         issuer: String,
         using keys: KeyRing,
-        acceptingEarlierTokens: Bool = true,
+        acceptingEarlierTokens: Bool = false,
         now: Date = Date()
     ) throws -> RequestObject {
         // Signature and type first. Nothing below this line runs for a token that fails either.

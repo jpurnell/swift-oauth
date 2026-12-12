@@ -20,8 +20,12 @@ struct RequestObjectSeamTests {
 
     private func payload() throws -> Data { try JSONSerialization.data(withJSONObject: Self.claims) }
 
-    private func verify(_ token: String, keys: KeyRing, earlier: Bool = true) throws -> RequestObject {
-        try RequestObject.verify(
+    private func verify(_ token: String, keys: KeyRing, earlier: Bool? = nil) throws -> RequestObject {
+        guard let earlier else {
+            // The default, as a caller who passes nothing gets it.
+            return try RequestObject.verify(token, clientId: Known.clientId, issuer: Known.issuer, using: keys)
+        }
+        return try RequestObject.verify(
             token, clientId: Known.clientId, issuer: Known.issuer, using: keys, acceptingEarlierTokens: earlier)
     }
 
@@ -55,29 +59,52 @@ struct RequestObjectSeamTests {
         }
     }
 
-    @Test("An object typed JWT, as this package wrote them, is accepted only while the parameter is on")
+    @Test("An object typed JWT, as this package wrote them, is refused by default and accepted with the opt-in")
     func genericType() throws {
         let signer = try ECDSAP384Signer.generate()
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: try payload(), using: signer, type: CompactJWS.genericType)
-        #expect(try verify(token, keys: keys).redirectUri == "https://app.example.com/callback")
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
+            _ = try verify(token, keys: keys)
+        }
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try verify(token, keys: keys, earlier: false)
         }
+        #expect(try verify(token, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
     }
 
-    @Test("An object with no kid, as this package signed them, is accepted only while the parameter is on")
+    @Test("An untyped object that has a kid is refused by default and accepted with the opt-in")
+    func untypedObject() throws {
+        let signer = try ECDSAP384Signer.generate()
+        let keys = try KeyRing([signer.publicKey])
+        let token = try signer.compactJWS(payload: try payload(), type: nil, key: .derivedKeyID)
+        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
+            _ = try verify(token, keys: keys)
+        }
+        #expect(try verify(token, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
+    }
+
+    @Test("An object with no kid, as this package signed them, is refused by default and accepted with the opt-in")
     func noKeyIdentifier() throws {
-        // Signed by hand in the earlier form: `{"alg":"ES384","typ":"JWT"}`, no kid.
+        // Signed by hand in the earlier form: no kid, no typ.
         let signer = try ECDSAP384Signer.generate()
         let untyped = try signer.compactJWS(payload: try payload(), type: nil, key: .embeddedPublicKey)
         let keys = try KeyRing([signer.publicKey])
-        // A token that names no key by `kid`: the ring is tried, and the key in the header is not used.
-        #expect(try verify(untyped, keys: keys).redirectUri == "https://app.example.com/callback")
+        #expect(throws: SigningError.unknownKeyIdentifier) { _ = try verify(untyped, keys: keys) }
         #expect(throws: SigningError.unknownKeyIdentifier) { _ = try verify(untyped, keys: keys, earlier: false) }
+        // A token that names no key by `kid`: the ring is tried, and the key in the header is not used.
+        #expect(try verify(untyped, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
         // With somebody else's ring, the embedded key does not rescue it.
         let stranger = try KeyRing([try ECDSAP384Signer.generate().publicKey])
-        #expect(throws: SigningError.invalidSignature) { _ = try verify(untyped, keys: stranger) }
+        #expect(throws: SigningError.invalidSignature) { _ = try verify(untyped, keys: stranger, earlier: true) }
+    }
+
+    @Test("A modern object, with a kid and the registered type, verifies by default")
+    func modernObjectByDefault() throws {
+        let signer = try ECDSAP384Signer.generate()
+        let token = try CompactJWS.sign(payload: try payload(), using: signer, type: RequestObject.type)
+        let request = try verify(token, keys: try KeyRing([signer.publicKey]))
+        #expect(request.redirectUri == "https://app.example.com/callback")
     }
 
     @Test("A client can hold two keys: objects signed by either verify, and a retired key is unknown")

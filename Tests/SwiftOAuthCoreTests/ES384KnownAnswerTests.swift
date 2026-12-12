@@ -61,7 +61,7 @@ struct ES384KnownAnswerTests {
 
     @Test("A JWS signed outside this package with ES384 verifies")
     func externalTokenVerifies() throws {
-        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType)
+        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
 
         #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
@@ -73,7 +73,8 @@ struct ES384KnownAnswerTests {
         #expect(tampered != Self.externalJWS)
 
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(tampered, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(
+                tampered, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
         }
     }
 
@@ -215,7 +216,8 @@ struct ES256RefusalTests {
 
         #expect(throws: SigningError.invalidSignature) {
             _ = try CompactJWS.verify(
-                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType)
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType,
+                acceptingEarlierTokens: true)
         }
     }
 

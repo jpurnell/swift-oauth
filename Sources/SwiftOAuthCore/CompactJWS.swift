@@ -127,8 +127,10 @@ public enum CompactJWS {
     ///   - acceptingEarlierTokens: Whether a token in the form this package wrote through
     ///     1.0.0-beta.17, and that clients without explicit typing still write, is also
     ///     accepted: no `kid` (it is then tried against every key of its algorithm) and a `typ`
-    ///     of `JWT` or none. On by default **in this release only**, so that deployed clients
-    ///     keep working across the upgrade; the next release turns the default off.
+    ///     of `JWT` or none. **Off by default** since 1.0.0-beta.23: without it a `kid` is required
+    ///     (`SigningError.unknownKeyIdentifier`) and so is the explicit `type`
+    ///     (``Failure/wrongType(expected:)``). Pass `true` to keep reading what deployed clients
+    ///     that sign without a `kid` or with `typ` `JWT` or none still send.
     ///   - now: The time at which the algorithm's removal date is judged.
     /// - Returns: The payload bytes, once the signature has verified and the type has been
     ///   checked. **Never** before.
@@ -138,7 +140,7 @@ public enum CompactJWS {
         _ token: String,
         using keys: KeyRing,
         type: String,
-        acceptingEarlierTokens: Bool = true,
+        acceptingEarlierTokens: Bool = false,
         now: Date = Date()
     ) throws -> Data {
         let verifier = try JWSVerifier(keyRing: keys, acceptingTokensWithoutKeyIdentifier: acceptingEarlierTokens)

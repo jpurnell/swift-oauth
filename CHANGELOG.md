@@ -7,6 +7,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-beta.23] — 2026-12-12
+
+`acceptingEarlierTokens` is now **off by default**. This is the flip beta.18 promised ("on by default
+in this release and off by default in the next"); beta.19, beta.20, beta.21 and beta.22 shipped
+without doing it, and beta.22 said so and left it on. This release does it and changes nothing else.
+
+### Changed
+
+- **`CompactJWS.verify` and `RequestObject.verify` default `acceptingEarlierTokens` to `false`**
+  (it was `true`). A token with no `kid` is now refused with `SigningError.unknownKeyIdentifier`
+  instead of being tried against every key of its algorithm, and a token whose `typ` is `JWT` or
+  absent is refused with `CompactJWS.Failure.wrongType(expected:)`; only the explicit type
+  (`oauth-authz-req+jwt` for a request object) is accepted. DPoP proofs are unaffected: they never
+  accepted the earlier form.
+- **A deployment whose clients still sign request objects without a `kid`, or with `typ` `JWT` or
+  none, will now see refusals after upgrading.** Those clients must add a `kid` and the registered
+  `typ`, or the host must pass `acceptingEarlierTokens: true`.
+
+### Kept
+
+- **`acceptingEarlierTokens: true` is the opt-in and remains.** It reads exactly the set it read
+  before. Whether it is removed at promotion to 1.0.0 has not been decided, and this release does
+  not decide it.
+
+### Tests
+
+- The default now refuses a token with no `kid`, an untyped token and a `JWT`-typed token, for both
+  verifiers; `acceptingEarlierTokens: true` still accepts them. A modern token (a `kid`, the
+  required type) verifies by default. Five existing tests built from hand-made, `kid`-less tokens
+  to prove how a bad signature is refused now pass `acceptingEarlierTokens: true`, because the
+  legacy path is what their fixtures are. No assertion was weakened. 910 tests.
+
 ## [1.0.0-beta.22] — 2026-12-11
 
 Moves to SwiftSigning 1.0.0, which requires the caller to say what `typ` it expects when it verifies
@@ -2253,7 +2285,9 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.21...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...HEAD
+[1.0.0-beta.23]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.22...v1.0.0-beta.23
+[1.0.0-beta.22]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.21...v1.0.0-beta.22
 [1.0.0-beta.21]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.20...v1.0.0-beta.21
 [1.0.0-beta.20]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.19...v1.0.0-beta.20
 [1.0.0-beta.19]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.18...v1.0.0-beta.19
