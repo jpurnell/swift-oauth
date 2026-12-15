@@ -1,5 +1,8 @@
 import Foundation
 import SwiftOAuthCore
+#if canImport(os)
+import os
+#endif
 
 /// What a resource should do with a request, and what to tell the caller if it refuses —
 /// RFC 9449 section 7.
@@ -151,8 +154,15 @@ extension OAuthHTTPHandler {
                 return Self.busy(retryAfter: retryAfter)
             }
         } catch OAuthError.temporarilyUnavailable {
+            // A lock is not a verdict on the token: 503, not 401, so the client does not re-authorize.
+            #if canImport(os)
+            logger.error("DPoP validation hit a busy token store; the token's validity is unknown")
+            #endif
             return Self.busy(retryAfter: Int(Self.retryAfterSeconds) ?? 5)
         } catch {
+            #if canImport(os)
+            logger.error("DPoP validation failed in storage: \(error.localizedDescription, privacy: .public)")
+            #endif
             return Self.refuse(401, reason: "Token validation failed", code: "invalid_token", scheme: .dpop)
         }
 
@@ -167,8 +177,14 @@ extension OAuthHTTPHandler {
             verified = try await server.checkDPoPProof(
                 proof, method: method, url: url, accessToken: token, now: now)
         } catch let error as DPoPProofError {
+            #if canImport(os)
+            logger.debug("DPoP proof refused at a resource: \(error.errorCode, privacy: .public)")
+            #endif
             return Self.refuse(401, reason: error.errorDescription, code: error.errorCode, scheme: .dpop)
         } catch {
+            #if canImport(os)
+            logger.error("DPoP proof check failed unexpectedly: \(error.localizedDescription, privacy: .public)")
+            #endif
             return Self.refuse(401, reason: "The DPoP proof did not verify", code: "invalid_dpop_proof", scheme: .dpop)
         }
 
@@ -181,6 +197,9 @@ extension OAuthHTTPHandler {
                         code: "use_dpop_nonce", scheme: .dpop, nonce: fresh)
                 }
             } catch {
+                #if canImport(os)
+                logger.error("DPoP nonce provider failed: \(error.localizedDescription, privacy: .public)")
+                #endif
                 return Self.refuse(401, reason: "Token validation failed", code: "invalid_token", scheme: .dpop)
             }
         }
@@ -198,10 +217,19 @@ extension OAuthHTTPHandler {
         do {
             try await server.claimDPoPProof(verified, now: now)
         } catch let error as DPoPProofError {
+            #if canImport(os)
+            logger.debug("DPoP proof replayed at a resource: \(error.errorCode, privacy: .public)")
+            #endif
             return Self.refuse(401, reason: error.errorDescription, code: error.errorCode, scheme: .dpop)
         } catch OAuthError.temporarilyUnavailable {
+            #if canImport(os)
+            logger.error("The DPoP replay table is full; a proof could not be recorded")
+            #endif
             return Self.busy(retryAfter: Int(Self.retryAfterSeconds) ?? 5)
         } catch {
+            #if canImport(os)
+            logger.error("DPoP proof could not be recorded: \(error.localizedDescription, privacy: .public)")
+            #endif
             return Self.refuse(401, reason: "Token validation failed", code: "invalid_token", scheme: .dpop)
         }
         return ResourceAccessDecision(result: .valid(validated), refusal: nil)

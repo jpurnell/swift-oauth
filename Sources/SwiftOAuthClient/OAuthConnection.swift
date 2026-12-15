@@ -25,6 +25,17 @@ public enum ConnectionError: Error, Equatable, Sendable {
     /// Serious after a rotation, because the token just replaced is already dead at the
     /// provider. The new one is returned to the caller so a retry has something to store.
     case storageFailed(recovered: StoredCredential)
+
+    /// A DPoP session was given and the provider issued a token that is not bound to it.
+    ///
+    /// Refused rather than stored: the caller asked for a sender-constrained token, and a bearer
+    /// token kept in its place works for whoever holds it, which is the thing it asked to avoid.
+    /// A provider that does not support DPoP, or a configuration that does not ask it to, is the
+    /// usual cause. Pass `requireBinding: false` to accept a bearer token from such a provider.
+    case tokenNotDPoPBound
+
+    /// The stored credential is DPoP-bound and the connection has no DPoP session to prove it with.
+    case dpopSessionRequired
 }
 
 /// One application's connection to one account at one provider.
@@ -72,6 +83,8 @@ public actor OAuthConnection {
     private let transport: any TokenTransport
     private let connection: ConnectionID
     private let now: @Sendable () -> Date
+    private let dpop: DPoPSession?
+    private let requireBinding: Bool
 
     /// A refresh already under way, awaited by anyone who arrives during it.
     private var refreshInFlight: Task<StoredCredential, Error>?
@@ -85,6 +98,14 @@ public actor OAuthConnection {
     ///   - connection: Which tenant, provider and account this is.
     ///   - transport: How requests reach the provider. Injectable so tests never touch the
     ///     network.
+    ///   - dpop: A DPoP key to bind tokens to — RFC 9449. With a session, every token and refresh
+    ///     request carries a proof, a `use_dpop_nonce` answer is retried once with the nonce, and
+    ///     nonces the provider sends are remembered. `nil` (the default) sends none, as before.
+    ///     A public client's refresh token is then bound to this key, so a restart that loses the
+    ///     key means signing in again; see ``DPoPSession``.
+    ///   - requireBinding: With a `dpop` session, whether a token the provider issues that is not
+    ///     `DPoP` is refused (``ConnectionError/tokenNotDPoPBound``). `true` by default. Ignored
+    ///     without a session.
     ///   - now: The current time. Injectable so expiry is testable without waiting.
     public init(
         configuration: ProviderConfiguration,
@@ -92,8 +113,12 @@ public actor OAuthConnection {
         storage: any OAuthClientStorage,
         connection: ConnectionID,
         transport: any TokenTransport = URLSessionTokenTransport(),
+        dpop: DPoPSession? = nil,
+        requireBinding: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.dpop = dpop
+        self.requireBinding = requireBinding
         self.configuration = configuration
         self.credentials = credentials
         self.storage = storage
@@ -216,11 +241,10 @@ public actor OAuthConnection {
             parameters["resource"] = resource
         }
 
-        let response = try await transport.exchange(
-            endpoint: configuration.tokenEndpoint,
-            parameters: parameters,
-            credentials: credentials,
-            method: configuration.authenticationMethod)
+        let response = try await DPoPTokenRequest.send(
+            transport: transport, dpop: dpop, requireBinding: requireBinding,
+            endpoint: configuration.tokenEndpoint, parameters: parameters,
+            credentials: credentials, method: configuration.authenticationMethod)
 
         guard let credential = StoredCredential(from: response, received: now()) else {
             throw ConnectionError.noRefreshTokenIssued
@@ -276,6 +300,34 @@ public actor OAuthConnection {
             throw ConnectionError.notConnected
         }
         return try await refreshed(from: stored).accessToken
+    }
+
+    /// The headers an API call needs, in the scheme the stored token was issued for — RFC 9449 section 7.
+    ///
+    /// For a `Bearer` token, `Authorization: Bearer <token>`. For a DPoP-bound one,
+    /// `Authorization: DPoP <token>` and a `DPoP` proof made for this method and URL with the
+    /// token's hash in it. Refreshes first when the token is about to expire, as
+    /// ``validAccessToken()`` does.
+    ///
+    /// - Parameters:
+    ///   - method: The HTTP method of the call.
+    ///   - url: The URL of the call.
+    /// - Returns: The headers to merge into the request.
+    /// - Throws: ``ConnectionError``, `OAuthError`, or a signing error.
+    ///   ``ConnectionError/dpopSessionRequired`` if the token is bound and this connection was
+    ///   built without a session.
+    public func authorizedHeaders(method: String, url: URL) async throws -> [String: String] {
+        guard var stored = try await storage.credential(for: connection) else {
+            throw ConnectionError.notConnected
+        }
+        if stored.needsRefresh(at: now()) {
+            stored = try await refreshed(from: stored)
+        }
+        guard stored.isDPoPBound else {
+            return ["Authorization": "Bearer \(stored.accessToken)"]
+        }
+        guard let dpop else { throw ConnectionError.dpopSessionRequired }
+        return try dpop.authorizationHeaders(accessToken: stored.accessToken, method: method, url: url)
     }
 
     /// The stored credential, if any. For inspection — a caller wanting a token should use
@@ -354,7 +406,8 @@ public actor OAuthConnection {
             return try await existing.value
         }
 
-        let task = Task<StoredCredential, Error> { [configuration, credentials, transport, now] in
+        let task = Task<StoredCredential, Error> {
+            [configuration, credentials, transport, now, dpop, requireBinding] in
             var parameters = [
                 "grant_type": GrantType.refreshToken.rawValue,
                 "refresh_token": stored.refreshToken
@@ -366,11 +419,10 @@ public actor OAuthConnection {
                 parameters["resource"] = resource
             }
 
-            let response = try await transport.exchange(
-                endpoint: configuration.tokenEndpoint,
-                parameters: parameters,
-                credentials: credentials,
-                method: configuration.authenticationMethod)
+            let response = try await DPoPTokenRequest.send(
+                transport: transport, dpop: dpop, requireBinding: requireBinding,
+                endpoint: configuration.tokenEndpoint, parameters: parameters,
+                credentials: credentials, method: configuration.authenticationMethod)
 
             let received = now()
             // A provider that rotates returns a new refresh token; one that does not omits
@@ -382,7 +434,8 @@ public actor OAuthConnection {
                 refreshExpiry: response.refreshExpiry(from: received) ?? stored.refreshExpiry,
                 previousRefreshToken: stored.refreshToken,
                 rotatedAt: received,
-                scope: response.scope ?? stored.scope)
+                scope: response.scope ?? stored.scope,
+                tokenType: response.tokenType)
             return credential
         }
         refreshInFlight = task

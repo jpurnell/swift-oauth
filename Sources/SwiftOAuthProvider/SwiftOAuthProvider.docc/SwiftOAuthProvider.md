@@ -25,7 +25,7 @@ Most of the work of an authorization server is declining things precisely.
 - **A DPoP proof presented twice.** ``OAuthServer/verifyDPoPProof(_:method:url:now:)`` claims
   each proof's `jti` through the store for the proof's acceptance window and refuses a repeat
   with ``DPoPProofError``. A proof must be typed `dpop+jwt` and signed with ES384 or, where this
-  process can verify it, ML-DSA-87; any other algorithm, ES256 included, is refused the same way. Issuing DPoP-bound tokens is not yet supported; see the changelog.
+  process can verify it, ML-DSA-87; any other algorithm, ES256 included, is refused the same way. Issuing DPoP-bound tokens is opt-in: pass a ``DPoPPolicy`` to ``OAuthServer``, and accept them at a resource with ``OAuthHTTPHandler/validateAuthorizedRequest(authorization:dpopHeaders:method:url:acceptingAudiences:)``.
 - **A PKCE verifier that does not derive the stored challenge.** Compared in constant
   time, via `PKCE`.
 - **A consent submission without a matching CSRF token.** ``CSRFValidationResult``

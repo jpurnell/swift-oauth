@@ -31,7 +31,7 @@ struct DPoPMetadataTests {
         #expect(resource["dpop_signing_alg_values_supported"] == nil)
         #expect(resource["dpop_bound_access_tokens_required"] == nil)
         let served = try await json(try server(.off, honours: true).getMetadata())
-        #expect(served["dpop_signing_alg_values_supported"] != nil)
+        #expect((served["dpop_signing_alg_values_supported"] as? [String])?.contains("ES384") == true)
     }
 
     @Test("Optional and required advertise the algorithms this build verifies",

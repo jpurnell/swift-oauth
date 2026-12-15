@@ -292,13 +292,13 @@ struct DPoPTokenEndpointTests {
         let wrong = await rig.handler.handleTokenRequest(
             body: body, authHeader: nil, dpopHeaders: [try Self.proof(key, nonce: "not-ours")])
         #expect(try Self.json(wrong)["error"] as? String == "use_dpop_nonce")
-        #expect(wrong.headers["DPoP-Nonce"] != nil)
+        #expect(wrong.headers["DPoP-Nonce"]?.count == 32)
 
         // The retry carrying it succeeds, and the answer carries a nonce for next time.
         let retried = await rig.handler.handleTokenRequest(
             body: body, authHeader: nil, dpopHeaders: [try Self.proof(key, nonce: issued)])
         #expect(retried.statusCode == 200, "\(retried.body)")
-        #expect(retried.headers["DPoP-Nonce"] != nil)
+        #expect(retried.headers["DPoP-Nonce"]?.count == 32)
     }
 
     // MARK: Refresh binding
@@ -329,7 +329,7 @@ struct DPoPTokenEndpointTests {
             body: Self.refreshBody(rig, token: session.refresh), authHeader: nil,
             dpopHeaders: [try Self.proof(thief)])
         #expect(try Self.json(stolen)["error"] as? String == "invalid_grant")
-        #expect(try await rig.storage.getRefreshTokenInfo(token: session.refresh) != nil)
+        #expect(try await rig.storage.getRefreshTokenInfo(token: session.refresh)?.keyThumbprint == thumbprint)
 
         // The right key refreshes, gets a bound access token and a successor with the same binding.
         let refreshed = await rig.handler.handleTokenRequest(
@@ -505,6 +505,6 @@ struct DPoPTokenEndpointTests {
             body: Self.codeBody(rig, code: code, verifier: verifier), authHeader: nil,
             dpopHeaders: [try Self.proof(key)])
         #expect(refused.statusCode == 503)
-        #expect(refused.headers["Retry-After"] != nil)
+        #expect(refused.headers["Retry-After"] == "5")
     }
 }

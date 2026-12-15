@@ -31,6 +31,35 @@ public protocol TokenTransport: Sendable {
         method: ClientAuthenticationMethod
     ) async throws -> TokenResponse
 
+    /// Posts form parameters to a token endpoint with a DPoP proof — RFC 9449 section 5.
+    ///
+    /// The proof goes in the `DPoP` header, and the answer carries the `DPoP-Nonce` header the
+    /// server sent, which ``exchange(endpoint:parameters:credentials:method:)`` has nowhere to
+    /// return. A server that wants a nonce answers `400 use_dpop_nonce`; a transport reports that
+    /// by throwing ``DPoPNonceRequired``, and ``OAuthConnection`` retries once with it.
+    ///
+    /// The default implementation calls the requirement above when `dpopProof` is `nil`, and
+    /// **refuses when it is not**: a transport that cannot send the header must not send the
+    /// request without it, which would bring back a bearer token the caller believes is bound.
+    /// ``URLSessionTokenTransport`` implements it.
+    ///
+    /// - Parameters:
+    ///   - endpoint: Where to send it.
+    ///   - parameters: The form body, unencoded.
+    ///   - credentials: Used for client authentication.
+    ///   - method: How the credentials should be presented.
+    ///   - dpopProof: The `DPoP` header value, or `nil` to send none.
+    /// - Returns: The provider's token response, and the nonce it sent with it, if any.
+    /// - Throws: ``DPoPNonceRequired`` when the server wants a nonce; `OAuthError` for anything
+    ///   else the provider rejected; or a transport error.
+    func exchange(
+        endpoint: URL,
+        parameters: [String: String],
+        credentials: ClientCredentials,
+        method: ClientAuthenticationMethod,
+        dpopProof: String?
+    ) async throws -> TokenEndpointAnswer
+
     /// Asks a revocation endpoint to revoke a token — RFC 7009 §2.1.
     ///
     /// Separate from ``exchange(endpoint:parameters:credentials:method:)`` because the answer
@@ -61,7 +90,60 @@ public protocol TokenTransport: Sendable {
     ) async throws
 }
 
+/// What a token endpoint answered, and what came with it.
+public struct TokenEndpointAnswer: Sendable, Equatable {
+    /// The token response.
+    public let response: TokenResponse
+    /// The `DPoP-Nonce` header of the answer — RFC 9449 section 8.2 — or `nil` if it had none.
+    public let dpopNonce: String?
+
+    /// Creates an answer.
+    ///
+    /// - Parameters:
+    ///   - response: The token response.
+    ///   - dpopNonce: The `DPoP-Nonce` header value, if the answer had one.
+    public init(response: TokenResponse, dpopNonce: String? = nil) {
+        self.response = response
+        self.dpopNonce = dpopNonce
+    }
+}
+
+/// The token endpoint answered `use_dpop_nonce`: the proof must carry this nonce — RFC 9449 section 8.
+///
+/// Thrown by a transport, and caught by the code that made the proof, which makes another with the
+/// nonce and tries once more. Not an `OAuthError`: that enum is public and switched over by
+/// consumers, and a new case would stop their code compiling.
+public struct DPoPNonceRequired: Error, Sendable, Equatable {
+    /// The nonce from the `DPoP-Nonce` header of the answer.
+    public let nonce: String
+
+    /// Creates the error.
+    ///
+    /// - Parameter nonce: The nonce the server asked for.
+    public init(nonce: String) {
+        self.nonce = nonce
+    }
+}
+
 extension TokenTransport {
+
+    /// Sends no proof, by calling the original requirement; refuses to send one.
+    ///
+    /// - Throws: `OAuthError.invalidRequest(_:)` when `dpopProof` is not `nil`: this transport cannot
+    ///   carry it, and a request sent without it would bring back an unbound token.
+    public func exchange(
+        endpoint: URL,
+        parameters: [String: String],
+        credentials: ClientCredentials,
+        method: ClientAuthenticationMethod,
+        dpopProof: String?
+    ) async throws -> TokenEndpointAnswer {
+        guard dpopProof == nil else {
+            throw OAuthError.invalidRequest("This transport cannot send a DPoP proof.")
+        }
+        return TokenEndpointAnswer(response: try await exchange(
+            endpoint: endpoint, parameters: parameters, credentials: credentials, method: method))
+    }
 
     /// Revokes by making an exchange and discarding its result.
     ///
@@ -172,12 +254,45 @@ public struct URLSessionTokenTransport: TokenTransport, Sendable {
         credentials: ClientCredentials,
         method: ClientAuthenticationMethod
     ) async throws -> TokenResponse {
+        try await exchange(
+            endpoint: endpoint, parameters: parameters, credentials: credentials, method: method,
+            dpopProof: nil).response
+    }
+
+    /// Posts the form to the endpoint over HTTP, with a DPoP proof in the `DPoP` header.
+    ///
+    /// - Parameters:
+    ///   - endpoint: Where to send it.
+    ///   - parameters: The form body, unencoded.
+    ///   - credentials: Used for client authentication.
+    ///   - method: How the credentials should be presented.
+    ///   - dpopProof: The `DPoP` header value, or `nil` to send none.
+    /// - Returns: The provider's token response and the `DPoP-Nonce` header of the answer.
+    /// - Throws: ``DPoPNonceRequired`` for `400 use_dpop_nonce` with a `DPoP-Nonce` header;
+    ///   otherwise as ``exchange(endpoint:parameters:credentials:method:)``.
+    public func exchange(
+        endpoint: URL,
+        parameters: [String: String],
+        credentials: ClientCredentials,
+        method: ClientAuthenticationMethod,
+        dpopProof: String?
+    ) async throws -> TokenEndpointAnswer {
         let (data, http) = try await post(
-            endpoint: endpoint, parameters: parameters, credentials: credentials, method: method)
+            endpoint: endpoint, parameters: parameters, credentials: credentials, method: method,
+            dpopProof: dpopProof)
+        let nonce = http.value(forHTTPHeaderField: "DPoP-Nonce")
+        // `400` with the code in the body and a nonce in the header is the one answer RFC 9449 section 8
+        // gives for a proof that needs a nonce. Read as text rather than decoded: anything else
+        // falls through to `requireSuccess`, which reports what the provider said.
+        if dpopProof != nil, let nonce, http.statusCode == 400,
+           String(decoding: data, as: UTF8.self).contains(#""use_dpop_nonce""#) {
+            throw DPoPNonceRequired(nonce: nonce)
+        }
         try Self.requireSuccess(http, data)
 
         do {
-            return try JSONDecoder().decode(TokenResponse.self, from: data)
+            return TokenEndpointAnswer(
+                response: try JSONDecoder().decode(TokenResponse.self, from: data), dpopNonce: nonce)
         } catch {
             throw OAuthError.serverError("the token response could not be decoded")
         }
@@ -244,12 +359,14 @@ public struct URLSessionTokenTransport: TokenTransport, Sendable {
         endpoint: URL,
         parameters: [String: String],
         credentials: ClientCredentials,
-        method: ClientAuthenticationMethod
+        method: ClientAuthenticationMethod,
+        dpopProof: String? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let dpopProof { request.setValue(dpopProof, forHTTPHeaderField: "DPoP") }
 
         var body = parameters
         switch method {

@@ -31,7 +31,7 @@ public struct OAuthHTTPHandler: Sendable {
     // the import was conditional and the use was not, and this file did not compile on Linux
     // at all. Matches the pattern in `EncryptedFileClientStorage`.
     #if canImport(os)
-    private let logger: Logger
+    let logger: Logger
     #endif
 
     /// Creates a new OAuth HTTP handler

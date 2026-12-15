@@ -257,7 +257,7 @@ struct DPoPResourceTests {
     @Test("A token for another resource is refused, as on the Bearer path")
     func audience() async throws {
         let rig = try Self.rig()
-        let token = try await Self.issue(rig, audience: try #require(URL(string: "https://elsewhere.example")))
+        let token = try await Self.issue(rig, audience: URL(string: "https://elsewhere.example"))
         let decision = await Self.decide(
             rig, authorization: ["DPoP \(token)"], dpop: [try Self.proof(rig, token: token)])
         #expect(decision.refusal?.statusCode == 401)

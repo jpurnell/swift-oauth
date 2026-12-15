@@ -414,7 +414,7 @@ public protocol OAuthProviderStorage: Sendable {
     ///
     /// An identifier already held is `false` (a replay) however full the table is. A new one
     /// when the table already holds `maximumTracked` throws
-    /// ``OAuthError/temporarilyUnavailable(_:)``, which the HTTP layer answers `503`: nothing
+    /// `OAuthError.temporarilyUnavailable`, which the HTTP layer answers `503`: nothing
     /// is evicted early, because evicting a live identifier re-opens replay, and refusing is
     /// the safe direction. The caller sweeps first, so only unexpired rows count.
     ///

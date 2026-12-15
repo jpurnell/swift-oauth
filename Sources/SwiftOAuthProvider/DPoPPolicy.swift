@@ -24,9 +24,9 @@ import SwiftOAuthCore
 ///
 /// ## Which limit wins
 ///
-/// A proof is fresh for ``DPoPProof/acceptableClockSkew`` (300 seconds) either side of its
+/// A proof is fresh for `DPoPProof.acceptableClockSkew` (300 seconds) either side of its
 /// `iat`. With a nonce provider, the nonce's step bounds it further: a proof is only as old as the
-/// nonce it carries, which an ``HMACDPoPNonceProvider`` accepts for between one and two steps.
+/// nonce it carries, which an `HMACDPoPNonceProvider` accepts for between one and two steps.
 /// Whichever is shorter applies, so a client with a skewed clock fails the `iat` check first.
 public struct DPoPPolicy: Sendable {
 

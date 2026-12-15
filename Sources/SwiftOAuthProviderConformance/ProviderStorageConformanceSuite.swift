@@ -1208,12 +1208,12 @@ public struct ProviderStorageConformanceSuite: Sendable {
             o.control(try await store.claimProofIdentifier("cap-\(index)", expiresAt: expiry, maximumTracked: 2),
                       "an identifier was refused below the cap")
         }
+        // Read off the task's result rather than caught, as `run` does: the throw is the answer.
+        let atCap = await Task {
+            try await store.claimProofIdentifier("cap-2", expiresAt: expiry, maximumTracked: 2)
+        }.result
         var refused = false
-        do {
-            _ = try await store.claimProofIdentifier("cap-2", expiresAt: expiry, maximumTracked: 2)
-        } catch OAuthError.temporarilyUnavailable {
-            refused = true
-        }
+        if case .failure(let error) = atCap, case OAuthError.temporarilyUnavailable = error { refused = true }
         o.expect(refused, "a new identifier at the cap was not refused as temporarily unavailable")
         o.expect(try await store.claimProofIdentifier("cap-0", expiresAt: expiry, maximumTracked: 2) == false,
                  "a held identifier at the cap was not reported as a replay")

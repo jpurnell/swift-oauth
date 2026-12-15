@@ -1475,7 +1475,7 @@ public actor OAuthStorage {
     /// As ``claimProofIdentifier(_:expiresAt:)``, for a table that holds at most `maximumTracked`.
     ///
     /// An identifier already held is a replay, answered `false` whatever the row count. A new one
-    /// at the cap throws ``OAuthError/temporarilyUnavailable(_:)``. The count and the insert run
+    /// at the cap throws `OAuthError.temporarilyUnavailable`. The count and the insert run
     /// in this actor with no suspension between them, so concurrent callers cannot slip past the
     /// cap. A second process on the same file makes the cap approximate.
     public func claimProofIdentifier(

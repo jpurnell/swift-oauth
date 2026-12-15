@@ -11,7 +11,7 @@ import SwiftOAuthCore
 /// ## Topics
 ///
 /// ### Creating Clients
-/// - ``init(clientId:clientSecret:clientName:redirectUris:grantTypes:tokenEndpointAuthMethod:registrationDate:applicationType:scopeCeiling:)``
+/// - ``init(clientId:clientSecret:clientName:redirectUris:grantTypes:tokenEndpointAuthMethod:registrationDate:applicationType:scopeCeiling:dpopBoundAccessTokens:)``
 ///
 /// ### Client Properties
 /// - ``clientId``
