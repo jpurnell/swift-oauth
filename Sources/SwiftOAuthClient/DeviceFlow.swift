@@ -38,7 +38,7 @@ public struct TaskSleeper: DeviceFlowSleeper {
 /// A device code that nobody polls is a string. The loop is the feature, and every mistake in
 /// this grant lives in it: stopping on the wrong states, ignoring the interval the server
 /// asked for, or waiting forever on a user who walked away.
-public enum DeviceFlow {
+enum DeviceFlow {
 
     /// Polls until the user answers, the code dies, or the caller's own bound is reached.
     ///
@@ -57,7 +57,7 @@ public enum DeviceFlow {
     ///   `OAuthError.serverError(_:)` if `interval` or `expiresIn` is not a positive, finite
     ///   number of seconds — in which case `redeem` is never called — or whatever `redeem`
     ///   threw for a failure that is not a polling state.
-    public static func poll(
+    static func poll(
         interval: TimeInterval,
         expiresIn: TimeInterval,
         sleeper: any DeviceFlowSleeper,

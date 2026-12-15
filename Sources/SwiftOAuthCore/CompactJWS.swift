@@ -18,14 +18,14 @@ public import SwiftSigningCrypto
 /// | `ES384` | Through ``es384RemovalDate`` | The default: `ECDSAP384Signer` |
 /// | anything else | Never | — |
 ///
-/// The header's `alg` selects nothing by itself. ``policy`` is the allow-list, the verifier
+/// The header's `alg` selects nothing by itself. The policy is the allow-list, the verifier
 /// refuses `none` and every name it does not know before a key is looked at, and a key is used
 /// only with its own algorithm — the defences against `alg: none` and algorithm confusion
 /// (RFC 8725 §3.1). `ES256` is refused like any other algorithm that is not on the list.
 ///
 /// ## The type is enforced
 ///
-/// A JWS has no field that says what it is *for* except `typ`. ``verify(_:using:type:acceptingEarlierTokens:now:)``
+/// A JWS has no field that says what it is *for* except `typ`. `verify`
 /// therefore takes the type the caller requires and refuses a good signature over anything
 /// else with ``Failure/wrongType(expected:)``: a DPoP proof is not a request object, even
 /// when the same key made both. The comparison is SwiftSigning's, which follows RFC 7515
@@ -35,7 +35,7 @@ public enum CompactJWS {
     /// The algorithm this package signs with unless a host chooses another, as it appears in a
     /// header's `alg`: `ES384`.
     ///
-    /// A name to print. Nothing reads it to decide how to verify; ``policy`` does that.
+    /// A name to print. Nothing reads it to decide how to verify; the policy does that.
     public static let algorithm = SignatureAlgorithm.ecdsaP384SHA384.rawValue
 
     /// The last day an ES384 signature verifies here: 8 June 2027, UTC.
@@ -48,15 +48,15 @@ public enum CompactJWS {
 
     /// What every verification in this package accepts: ML-DSA-87, and ES384 through
     /// ``es384RemovalDate``.
-    public static let policy = VerificationPolicy.postQuantum(acceptingES384Through: es384RemovalDate)
-
-    /// The `typ` of a general-purpose JWT, and what this package's own tokens carried through
-    /// 1.0.0-beta.17.
-    public static let genericType = "JWT"
+    ///
+    /// Internal: it names SwiftSigning's `VerificationPolicy`, and a frozen public surface should
+    /// not freeze another package's type. The dates are public (``es384RemovalDate``) and so is
+    /// the answer to "what verifies now" (``verifiableAlgorithms(now:)``).
+    static let policy = VerificationPolicy.postQuantum(acceptingES384Through: es384RemovalDate)
 
     /// The `alg` values this process verifies at a given time, strongest first.
     ///
-    /// Exactly what ``verify(_:using:type:acceptingEarlierTokens:now:)`` and `DPoPProof.verify`
+    /// Exactly what `RequestObject.verify` and `DPoPProof.verify`
     /// accept, so that server metadata never advertises an algorithm a proof would then be
     /// refused for: `ML-DSA-87` only where this process has an implementation of it, and
     /// `ES384` only until its removal date.
@@ -110,7 +110,7 @@ public enum CompactJWS {
     ///   - type: The header's `typ`: what kind of token this is.
     /// - Returns: The compact serialization, `header.payload.signature`.
     /// - Throws: `SigningError` if the signature could not be produced.
-    public static func sign(
+    static func sign(
         payload: Data,
         using signer: any JWSSigner,
         type: String
@@ -124,32 +124,25 @@ public enum CompactJWS {
     ///   - token: The compact serialization.
     ///   - keys: The public keys the signature may verify against. Two during a rotation.
     ///   - type: The `typ` the token must carry.
-    ///   - acceptingEarlierTokens: Whether a token in the form this package wrote through
-    ///     1.0.0-beta.17, and that clients without explicit typing still write, is also
-    ///     accepted: no `kid` (it is then tried against every key of its algorithm) and a `typ`
-    ///     of `JWT` or none. **Off by default** since 1.0.0-beta.23: without it a `kid` is required
-    ///     (`SigningError.unknownKeyIdentifier`) and so is the explicit `type`
-    ///     (``Failure/wrongType(expected:)``). Pass `true` to keep reading what deployed clients
-    ///     that sign without a `kid` or with `typ` `JWT` or none still send.
     ///   - now: The time at which the algorithm's removal date is judged.
     /// - Returns: The payload bytes, once the signature has verified and the type has been
     ///   checked. **Never** before.
     /// - Throws: `SigningError` naming the first check that failed, or
     ///   ``Failure/wrongType(expected:)``.
-    public static func verify(
+    ///
+    /// `package`, not `public`: `RequestObject.verify`, in `SwiftOAuthProvider`, is its one caller, and
+    /// the public way to verify a request object is that one.
+    package static func verify(
         _ token: String,
         using keys: KeyRing,
         type: String,
-        acceptingEarlierTokens: Bool = false,
         now: Date = Date()
     ) throws -> Data {
-        let verifier = try JWSVerifier(keyRing: keys, acceptingTokensWithoutKeyIdentifier: acceptingEarlierTokens)
-        let required = JWSType(type)
-        let expected: JWSTypeRequirement = acceptingEarlierTokens
-            ? JWSTypeRequirement([required, .jwt], orUntyped: true)
-            : .exactly(required)
+        // A `kid` is always required and the type is always exact. The earlier form (no `kid`, a `typ` of
+        // `JWT` or none) was accepted behind `acceptingEarlierTokens` until 1.0.0 and is not read at all.
+        let verifier = try JWSVerifier(keyRing: keys, acceptingTokensWithoutKeyIdentifier: false)
         do {
-            return try verifier.verify(token, expectedType: expected, policy: policy, now: now).payload
+            return try verifier.verify(token, expectedType: .exactly(JWSType(type)), policy: policy, now: now).payload
         } catch SigningError.unexpectedType {
             throw Failure.wrongType(expected: type)
         }

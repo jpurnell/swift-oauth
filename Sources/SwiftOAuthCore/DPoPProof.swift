@@ -186,7 +186,7 @@ public enum DPoPProof {
     ///   - now: The current time, injectable for testing the freshness window.
     /// - Returns: What the proof asserts, once it has verified.
     /// - Throws: ``Failure``, or `SigningError` if the signature is not good, the proof
-    ///   declares an algorithm ``CompactJWS/policy`` does not allow, or that algorithm cannot be
+    ///   declares an algorithm the verification policy does not allow, or that algorithm cannot be
     ///   verified on this platform. Nothing is substituted for an algorithm that is unavailable.
     public static func verify(
         _ proof: String,

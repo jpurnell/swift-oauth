@@ -5,8 +5,8 @@ import SwiftSigningCrypto
 @testable import SwiftOAuthCore
 @testable import SwiftOAuthProvider
 
-/// Request objects through SwiftSigning: the type RFC 9101 §10.8 recommends, the earlier form
-/// that is still read for one release, and ML-DSA-87.
+/// Request objects through SwiftSigning: the type RFC 9101 §10.8 recommends, the strictness
+/// that is the only behaviour (a `kid` and the registered type), and ML-DSA-87.
 @Suite("RFC 9101 — request objects through the signing seam")
 struct RequestObjectSeamTests {
 
@@ -20,14 +20,8 @@ struct RequestObjectSeamTests {
 
     private func payload() throws -> Data { try JSONSerialization.data(withJSONObject: Self.claims) }
 
-    private func verify(_ token: String, keys: KeyRing, earlier: Bool? = nil) throws -> RequestObject {
-        guard let earlier else {
-            // The default, as a caller who passes nothing gets it.
-            return try RequestObject.verify(token, clientId: Known.clientId, issuer: Known.issuer, using: keys, now: TestInstant.signing)
-        }
-        return try RequestObject.verify(
-            token, clientId: Known.clientId, issuer: Known.issuer, using: keys, acceptingEarlierTokens: earlier,
-            now: TestInstant.signing)
+    private func verify(_ token: String, keys: KeyRing) throws -> RequestObject {
+        try RequestObject.verify(token, clientId: Known.clientId, issuer: Known.issuer, using: keys, now: TestInstant.signing)
     }
 
     @Test("The type is the one RFC 9101 registers")
@@ -35,9 +29,8 @@ struct RequestObjectSeamTests {
         #expect(RequestObject.type == "oauth-authz-req+jwt")
     }
 
-    @Test("A typed ES384 request object made by OpenSSL, with a derived kid, verifies with the parameter on or off",
-          arguments: [true, false])
-    func openSSLRequestObject(earlier: Bool) throws {
+    @Test("A typed ES384 request object made by OpenSSL, with a derived kid, verifies")
+    func openSSLRequestObject() throws {
         var point = Data()
         var index = Known.es384PublicKeyHex.startIndex
         while index < Known.es384PublicKeyHex.endIndex {
@@ -46,35 +39,31 @@ struct RequestObjectSeamTests {
             index = next
         }
         let keys = try KeyRing([try PublicKeyRecord(algorithm: .ecdsaP384SHA384, encodedPublicKey: point)])
-        let request = try verify(Known.es384Request, keys: keys, earlier: earlier)
+        let request = try verify(Known.es384Request, keys: keys)
         #expect(request.redirectUri == "https://app.example.com/callback")
         #expect(request.scope == "read")
     }
 
-    @Test("A DPoP-typed token is never a request object, whatever the parameter says", arguments: [true, false])
-    func proofIsNotARequestObject(earlier: Bool) throws {
+    @Test("A DPoP-typed token is never a request object")
+    func proofIsNotARequestObject() throws {
         let signer = try ECDSAP384Signer.generate()
         let token = try CompactJWS.sign(payload: try payload(), using: signer, type: DPoPProof.type)
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-            _ = try verify(token, keys: try KeyRing([signer.publicKey]), earlier: earlier)
+            _ = try verify(token, keys: try KeyRing([signer.publicKey]))
         }
     }
 
-    @Test("An object typed JWT, as this package wrote them, is refused by default and accepted with the opt-in")
+    @Test("An object typed JWT, as this package wrote them through beta.17, is refused: there is no opt-in")
     func genericType() throws {
         let signer = try ECDSAP384Signer.generate()
         let keys = try KeyRing([signer.publicKey])
-        let token = try CompactJWS.sign(payload: try payload(), using: signer, type: CompactJWS.genericType)
+        let token = try CompactJWS.sign(payload: try payload(), using: signer, type: "JWT")
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try verify(token, keys: keys)
         }
-        #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-            _ = try verify(token, keys: keys, earlier: false)
-        }
-        #expect(try verify(token, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
     }
 
-    @Test("An untyped object that has a kid is refused by default and accepted with the opt-in")
+    @Test("An untyped object that has a kid is refused: the registered type is required")
     func untypedObject() throws {
         let signer = try ECDSAP384Signer.generate()
         let keys = try KeyRing([signer.publicKey])
@@ -82,22 +71,18 @@ struct RequestObjectSeamTests {
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
             _ = try verify(token, keys: keys)
         }
-        #expect(try verify(token, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
     }
 
-    @Test("An object with no kid, as this package signed them, is refused by default and accepted with the opt-in")
+    @Test("An object with no kid, as this package signed them through beta.17, is refused: a kid is required")
     func noKeyIdentifier() throws {
         // Signed by hand in the earlier form: no kid, no typ.
         let signer = try ECDSAP384Signer.generate()
         let untyped = try signer.compactJWS(payload: try payload(), type: nil, key: .embeddedPublicKey)
         let keys = try KeyRing([signer.publicKey])
         #expect(throws: SigningError.unknownKeyIdentifier) { _ = try verify(untyped, keys: keys) }
-        #expect(throws: SigningError.unknownKeyIdentifier) { _ = try verify(untyped, keys: keys, earlier: false) }
-        // A token that names no key by `kid`: the ring is tried, and the key in the header is not used.
-        #expect(try verify(untyped, keys: keys, earlier: true).redirectUri == "https://app.example.com/callback")
-        // With somebody else's ring, the embedded key does not rescue it.
+        // With somebody else's ring the answer is the same: the embedded key rescues nothing.
         let stranger = try KeyRing([try ECDSAP384Signer.generate().publicKey])
-        #expect(throws: SigningError.invalidSignature) { _ = try verify(untyped, keys: stranger, earlier: true) }
+        #expect(throws: SigningError.unknownKeyIdentifier) { _ = try verify(untyped, keys: stranger) }
     }
 
     @Test("A modern object, with a kid and the registered type, verifies by default")
@@ -115,11 +100,11 @@ struct RequestObjectSeamTests {
         let both = try KeyRing([old.publicKey, new.publicKey])
         for signer in [old, new] {
             let token = try CompactJWS.sign(payload: try payload(), using: signer, type: RequestObject.type)
-            #expect(throws: Never.self) { _ = try verify(token, keys: both, earlier: false) }
+            #expect(throws: Never.self) { _ = try verify(token, keys: both) }
         }
         let retired = try CompactJWS.sign(payload: try payload(), using: old, type: RequestObject.type)
         #expect(throws: SigningError.unknownKey(old.keyID)) {
-            _ = try verify(retired, keys: both.removing(old.keyID), earlier: false)
+            _ = try verify(retired, keys: both.removing(old.keyID))
         }
     }
 
@@ -150,7 +135,7 @@ struct RequestObjectSeamTests {
     @Test("An ML-DSA-87 request object made by OpenSSL is accepted where ML-DSA can be verified",
           .enabled(if: RequestObjectSeamTests.hasMLDSA))
     func mldsaAccepted() throws {
-        let request = try verify(Known.mldsaRequest, keys: try mldsaKeys(), earlier: false)
+        let request = try verify(Known.mldsaRequest, keys: try mldsaKeys())
         #expect(request.redirectUri == "https://app.example.com/callback")
         #expect(request.scope == "read")
     }
@@ -159,7 +144,7 @@ struct RequestObjectSeamTests {
           .enabled(if: !RequestObjectSeamTests.hasMLDSA))
     func mldsaUnavailable() throws {
         #expect(throws: SigningError.algorithmUnavailableOnThisPlatform(.mldsa87)) {
-            _ = try verify(Known.mldsaRequest, keys: try mldsaKeys(), earlier: false)
+            _ = try verify(Known.mldsaRequest, keys: try mldsaKeys())
         }
     }
 
@@ -167,6 +152,6 @@ struct RequestObjectSeamTests {
     func mldsaRoundTrip() throws {
         let signer = try MLDSA87Signer.generate()
         let token = try CompactJWS.sign(payload: try payload(), using: signer, type: RequestObject.type)
-        #expect(throws: Never.self) { _ = try verify(token, keys: try KeyRing([signer.publicKey]), earlier: false) }
+        #expect(throws: Never.self) { _ = try verify(token, keys: try KeyRing([signer.publicKey])) }
     }
 }

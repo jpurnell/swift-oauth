@@ -61,7 +61,7 @@ struct ES384KnownAnswerTests {
 
     @Test("A JWS signed outside this package with ES384 verifies")
     func externalTokenVerifies() throws {
-        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
+        let payload = try LegacyJWS.verify(Self.externalJWS, using: try keys(), type: "JWT", now: TestInstant.signing)
 
         #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
@@ -73,9 +73,8 @@ struct ES384KnownAnswerTests {
         #expect(tampered != Self.externalJWS)
 
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(
-                tampered, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true,
-                now: TestInstant.signing)
+            _ = try LegacyJWS.verify(
+                tampered, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -114,7 +113,7 @@ struct ES384WireShapeTests {
     @Test("The default header declares ES384")
     func defaultHeaderDeclaresES384() throws {
         let token = try CompactJWS.sign(
-            payload: Data("{}".utf8), using: try ECDSAP384Signer.generate(), type: CompactJWS.genericType)
+            payload: Data("{}".utf8), using: try ECDSAP384Signer.generate(), type: "JWT")
         let header = try object(try #require(token.split(separator: ".").first))
 
         #expect(header["alg"] as? String == "ES384")
@@ -128,7 +127,7 @@ struct ES384WireShapeTests {
         let key = P384.Signing.PrivateKey()
         let token = try CompactJWS.sign(
             payload: Data(#"{"a":1}"#.utf8), using: try ECDSAP384Signer(rawScalar: key.rawRepresentation),
-            type: CompactJWS.genericType)
+            type: "JWT")
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         try #require(parts.count == 3)
         let raw = try Base64URL.decode(parts[2])
@@ -191,7 +190,7 @@ struct ES256RefusalTests {
 
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
             _ = try CompactJWS.verify(
-                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType,
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: "JWT",
                 now: TestInstant.signing)
         }
     }
@@ -207,7 +206,7 @@ struct ES256RefusalTests {
         let token = "\(input).\(Base64URL.encode(signature.rawRepresentation))"
 
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
-            _ = try CompactJWS.verify(token, using: try keys(key.publicKey), type: CompactJWS.genericType, now: TestInstant.signing)
+            _ = try CompactJWS.verify(token, using: try keys(key.publicKey), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -217,10 +216,8 @@ struct ES256RefusalTests {
             header: #"{"alg":"ES384","typ":"JWT"}"#, payload: "{}", key: P256.Signing.PrivateKey())
 
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(
-                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType,
-                acceptingEarlierTokens: true,
-                now: TestInstant.signing)
+            _ = try LegacyJWS.verify(
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: "JWT", now: TestInstant.signing)
         }
     }
 

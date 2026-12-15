@@ -44,7 +44,7 @@ struct RefusalShapeTests {
     func headerNotJSON() throws {
         let token = try signed(header: "not json", payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
+            _ = try CompactJWS.verify(token, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -52,7 +52,7 @@ struct RefusalShapeTests {
     func headerNotObject() throws {
         let token = try signed(header: #"["ES384"]"#, payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
+            _ = try CompactJWS.verify(token, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -60,7 +60,7 @@ struct RefusalShapeTests {
     func headerWithoutAlg() throws {
         let token = try signed(header: #"{"typ":"JWT"}"#, payload: "{}")
         #expect(throws: SigningError.unrecognizedAlgorithm) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
+            _ = try CompactJWS.verify(token, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -69,7 +69,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 7, count: 10)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
+            _ = try LegacyJWS.verify(token, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 
@@ -78,7 +78,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 0, count: 96)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
+            _ = try LegacyJWS.verify(token, using: try keys(), type: "JWT", now: TestInstant.signing)
         }
     }
 

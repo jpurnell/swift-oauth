@@ -658,8 +658,8 @@ public actor OAuthStorage {
 
     // MARK: - Schema
 
-    /// Lists all tables in the database (for testing)
-    public func listTables() throws -> [String] {
+    /// Lists all tables in the database. Internal: a test's view of the schema, not a store's API.
+    func listTables() throws -> [String] {
         var tables: [String] = []
         var stmt: OpaquePointer?
 
@@ -795,8 +795,10 @@ public actor OAuthStorage {
         ])
     }
 
-    /// Retrieves an authorization code without consuming it
-    public func getAuthorizationCode(code: String) throws -> AuthorizationCode? {
+    /// Retrieves an authorization code without consuming it. Internal: the public way to take a single-use
+    /// code is ``consumeAuthorizationCode(code:)``, and a public read that does not spend it is the
+    /// check-then-use this store's contract rules out.
+    func getAuthorizationCode(code: String) throws -> AuthorizationCode? {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
 
@@ -1567,9 +1569,9 @@ public actor OAuthStorage {
         return changed
     }
 
-    /// Checks if the raw token value exists in the database (for testing)
+    /// Checks if the raw token value exists in the database. Internal: a test's check that only digests are stored.
     /// Should always return false since we only store hashes
-    public func containsRawToken(_ token: String) throws -> Bool {
+    func containsRawToken(_ token: String) throws -> Bool {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
 

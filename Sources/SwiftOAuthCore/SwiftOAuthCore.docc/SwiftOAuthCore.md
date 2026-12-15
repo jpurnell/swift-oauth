@@ -32,7 +32,7 @@ from both ends.
 
 ``CompactJWS`` has no JWS implementation of its own: the header, base64url, the signing input and
 the signature encodings are SwiftSigning's `JWSSigner` and `JWSVerifier`. What this module adds is
-policy. ``CompactJWS/policy`` accepts ES384 through ``CompactJWS/es384RemovalDate`` and ML-DSA-87
+policy. The verification policy accepts ES384 through ``CompactJWS/es384RemovalDate`` and ML-DSA-87
 where the process can verify it, and nothing else, ES256 included. A header's `alg` selects
 nothing by itself, which is what keeps `alg: none` and algorithm confusion out of reach. The
 token's type is enforced: ``DPoPProof`` requires `dpop+jwt`, and the provider's request objects

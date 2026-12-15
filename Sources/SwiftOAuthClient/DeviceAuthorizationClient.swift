@@ -174,7 +174,7 @@ public struct DeviceAuthorizationClient: Sendable {
 
     /// One attempt to redeem a device code at the token endpoint — RFC 8628 §3.4.
     ///
-    /// The closure ``DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)`` takes as
+    /// The closure `DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)` takes as
     /// `redeem`. Called once it answers either with tokens or with the error the server
     /// returned, `authorization_pending` and `slow_down` included; deciding what those mean is
     /// the loop's job.
@@ -198,7 +198,7 @@ public struct DeviceAuthorizationClient: Sendable {
 
     /// Polls until the user answers, the code dies, or its lifetime passes — RFC 8628 §3.5.
     ///
-    /// ``DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)`` with this client's
+    /// `DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)` with this client's
     /// ``redeem(deviceCode:)``, at the interval and for the lifetime `authorization` states.
     ///
     /// - Parameters:
@@ -206,7 +206,7 @@ public struct DeviceAuthorizationClient: Sendable {
     ///   - sleeper: How to wait between polls.
     ///   - elapsed: How long it has been since `authorization` was received.
     /// - Returns: The tokens.
-    /// - Throws: What ``DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)`` throws.
+    /// - Throws: What `DeviceFlow/poll(interval:expiresIn:sleeper:elapsed:redeem:)` throws.
     public func poll(
         _ authorization: DeviceAuthorizationResponse,
         sleeper: any DeviceFlowSleeper = TaskSleeper(),
@@ -299,7 +299,7 @@ public struct DeviceAuthorizationClient: Sendable {
 
     /// The error for a device authorization response that cannot be shown or polled.
     ///
-    /// `server_error`, for the reason ``DeviceFlow`` gives: the request was fine and the
+    /// `server_error`, for the reason `DeviceFlow` gives: the request was fine and the
     /// answer was not, and asking again is the one thing that might yield a usable one.
     private static func unusable(_ field: String) -> OAuthError {
         .serverError(

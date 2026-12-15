@@ -5,7 +5,7 @@ import SwiftOAuthCore
 
 /// An authorization request carried as a signed JWT — RFC 9101.
 ///
-/// The signature is verified through SwiftSigning under `CompactJWS.policy`: ES384 until its
+/// The signature is verified through SwiftSigning under the package's verification policy: ES384 until its
 /// removal date, ML-DSA-87 where this process can verify it, and nothing else. A request object
 /// signed with another algorithm, ES256 included, is refused.
 ///
@@ -14,9 +14,10 @@ import SwiftOAuthCore
 /// RFC 9101 does not require a `typ`. Section 10.8 recommends `oauth-authz-req+jwt` as the way
 /// to stop a JWT made for one purpose being used for another, and warns that requiring it
 /// "will break most existing deployments, as existing clients are already commonly using
-/// untyped Request Objects". So ``type`` is what this package writes and what ``verify(_:clientId:issuer:using:acceptingEarlierTokens:now:)``
-/// requires; an untyped object, or one typed `JWT`, is accepted only when
-/// `acceptingEarlierTokens` is turned on (it is off by default); and any other type, a DPoP proof's included, is always refused.
+/// untyped Request Objects". So ``type`` is what this package writes and what ``verify(_:clientId:issuer:using:now:)``
+/// requires, with a `kid`. An untyped object, one typed `JWT`, one with no `kid`, and any other
+/// type, a DPoP proof's included, are refused. There is no switch that accepts them: the
+/// `acceptingEarlierTokens` parameter that did, through 1.0.0-beta.24, was removed at 1.0.0.
 ///
 /// PAR (RFC 9126) hides the request's parameters from the browser. JAR proves who wrote them.
 /// They compose and neither replaces the other: a pushed request is opaque but unsigned, and a
@@ -77,11 +78,6 @@ public struct RequestObject: Sendable, Equatable {
     ///     replayable against this one.
     ///   - keys: The client's registered public keys. A ring, so that a client can hold two
     ///     during a rotation.
-    ///   - acceptingEarlierTokens: Whether an object with no `kid`, and with a `typ` of `JWT`
-    ///     or none, is also accepted, as this package wrote them through 1.0.0-beta.17 and as
-    ///     clients without explicit typing still do. **Off by default** since 1.0.0-beta.23: an
-    ///     object then needs a `kid` and the registered `typ`. Pass `true` to keep reading
-    ///     clients that sign without them.
     ///   - now: The time at which `exp` and the algorithm's removal date are judged.
     /// - Returns: The verified parameters.
     /// - Throws: `SigningError` if the signature is not good or the object declares an
@@ -93,12 +89,11 @@ public struct RequestObject: Sendable, Equatable {
         clientId: String,
         issuer: String,
         using keys: KeyRing,
-        acceptingEarlierTokens: Bool = false,
         now: Date = Date()
     ) throws -> RequestObject {
         // Signature and type first. Nothing below this line runs for a token that fails either.
         let payload = try CompactJWS.verify(
-            token, using: keys, type: type, acceptingEarlierTokens: acceptingEarlierTokens, now: now)
+            token, using: keys, type: type, now: now)
 
         let parsed: Any
         do {

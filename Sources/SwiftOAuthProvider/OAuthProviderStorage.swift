@@ -25,12 +25,28 @@ import SwiftOAuthCore
 /// ## What the requirements are
 ///
 /// Exactly the operations ``OAuthServer`` performs, and no more. ``OAuthStorage`` has further
-/// public methods (cleanup, schema inspection); those are the SQLite
+/// public members (cleanup, the busy timeout, the journal mode); those are the SQLite
 /// store's own and a conforming store need not offer them.
 ///
 /// The requirements carry no default arguments, because a protocol requirement cannot. A caller
 /// holding the concrete ``OAuthStorage`` keeps its defaults; a caller holding
 /// `any OAuthProviderStorage` passes every argument.
+///
+/// ## A call on a concrete store from async code can run the protocol's default
+///
+/// ``OAuthServer`` holds a store as `any OAuthProviderStorage`, and there every call reaches the
+/// store's own method. A host or a test that holds the **concrete** ``InMemoryOAuthStorage`` or
+/// ``OAuthStorage`` and calls one of the clock-carrying requirements from async code (for example
+/// `generateCSRFToken(clientId:redirectUri:expiresIn:now:)` or `saveAccessToken(...issuedAt:)`) gets the
+/// protocol extension's default instead. The stores are actors whose methods are declared `throws`; the
+/// defaults are declared `async throws`, and in an async context Swift prefers the `async` declaration.
+/// The default ignores `now` and the call quietly uses the wall clock. Observed with Swift 6.4.3 and
+/// pinned by `ConcreteStoreResolutionTests`.
+///
+/// To reach the store's own method, hold the store as the protocol
+/// (`let store: any OAuthProviderStorage = storage`), which is what the server does. The protocol's
+/// shape is not changed for this at 1.0: a change to it would be a break for every third-party store,
+/// and the fix has not been shown to be one this package can make without one.
 ///
 /// Errors a store raises are ``OAuthStorageError``. A requirement that answers "not found"
 /// returns `nil` or `false` rather than throwing.
