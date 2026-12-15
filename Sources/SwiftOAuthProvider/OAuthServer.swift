@@ -368,7 +368,11 @@ public actor OAuthServer {
             // Judged at this server's clock, the one `verifyDPoPProof` judges the proof by, so the
             // list and the verdict cannot disagree about whether ES384 has ended.
             dpopSigningAlgValuesSupported: served.honoursDPoPProofs
-                ? CompactJWS.verifiableAlgorithms(now: clock()) : nil
+                ? CompactJWS.verifiableAlgorithms(now: clock()) : nil,
+            // A library fact, not a deployment's: the handler writes `iss` on every authorization
+            // redirect it builds (RFC 9207), and a host that routes the authorization endpoint
+            // through it gets that. Stated so a client can refuse a response that lacks it.
+            authorizationResponseIssParameterSupported: true
         )
     }
 
@@ -908,11 +912,23 @@ public actor OAuthServer {
             }
         }
 
+        // RFC 8252 §8.5: a secret statically included in an app distributed to many users is not a
+        // secret, and a server must "treat the client as a public client ... and not accept the
+        // secret as proof of the client's identity". So a native client is registered public:
+        // none issued, none kept, and the response reports `none`, so the client sees the method
+        // it was given rather than the one it asked for.
+        var authMethod = request.tokenEndpointAuthMethod
+        if request.applicationType == .native,
+           authMethod == ClientAuthenticationMethod.clientSecretBasic.rawValue
+            || authMethod == ClientAuthenticationMethod.clientSecretPost.rawValue {
+            authMethod = ClientAuthenticationMethod.none.rawValue
+        }
+
         // Generate credentials
         let clientId = TokenGenerator.generateClientId()
         let clientSecret: String?
 
-        if request.tokenEndpointAuthMethod == "none" {
+        if authMethod == "none" {
             clientSecret = nil
         } else {
             clientSecret = TokenGenerator.generateClientSecret()
@@ -924,7 +940,7 @@ public actor OAuthServer {
             clientName: request.clientName,
             redirectUris: request.redirectUris,
             grantTypes: request.grantTypes,
-            tokenEndpointAuthMethod: request.tokenEndpointAuthMethod,
+            tokenEndpointAuthMethod: authMethod,
             registrationDate: clock(),
             applicationType: request.applicationType
         )
@@ -937,7 +953,7 @@ public actor OAuthServer {
             clientName: request.clientName,
             redirectUris: request.redirectUris,
             grantTypes: request.grantTypes,
-            tokenEndpointAuthMethod: request.tokenEndpointAuthMethod,
+            tokenEndpointAuthMethod: authMethod,
             applicationType: request.applicationType
         )
     }
@@ -2205,6 +2221,12 @@ public struct ServerMetadata: Codable, Sendable {
     /// algorithm this server refuses invites proofs it will reject.
     public let dpopSigningAlgValuesSupported: [String]?
 
+    /// Whether every authorization response names its issuer in `iss` — RFC 9207 §3.
+    ///
+    /// `true`: ``OAuthHTTPHandler`` writes it on every redirect, success and error. A client that
+    /// reads this must then refuse a response that arrives without it (§2.4).
+    public let authorizationResponseIssParameterSupported: Bool?
+
     private enum CodingKeys: String, CodingKey {
         case issuer
         case authorizationEndpoint = "authorization_endpoint"
@@ -2221,6 +2243,7 @@ public struct ServerMetadata: Codable, Sendable {
         case pushedAuthorizationRequestEndpoint = "pushed_authorization_request_endpoint"
         case deviceAuthorizationEndpoint = "device_authorization_endpoint"
         case dpopSigningAlgValuesSupported = "dpop_signing_alg_values_supported"
+        case authorizationResponseIssParameterSupported = "authorization_response_iss_parameter_supported"
     }
 }
 

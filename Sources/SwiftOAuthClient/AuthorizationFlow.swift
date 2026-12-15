@@ -30,16 +30,32 @@ public struct PendingAuthorization: Sendable, Equatable {
     /// RFC 6749 §4.1.3 requires it to match.
     public let redirectURI: String
 
+    /// The issuer this flow was started against, to compare with the callback's `iss` —
+    /// RFC 9207 §2.4. `nil` when the caller did not record one, and then there is nothing to
+    /// compare.
+    public let issuer: String?
+
+    /// Whether the callback must carry `iss`: the server promised it in its metadata, so a
+    /// response without it is not from that server's authorization endpoint as it behaves.
+    public let issuerRequired: Bool
+
     /// Creates a pending authorization.
     ///
     /// - Parameters:
     ///   - state: The opaque value to expect back.
     ///   - verifier: The PKCE verifier.
     ///   - redirectURI: Where the provider will send the user.
-    public init(state: String, verifier: String, redirectURI: String) {
+    ///   - issuer: The authorization server's issuer, if known.
+    ///   - issuerRequired: Whether `iss` must be present on the callback.
+    public init(
+        state: String, verifier: String, redirectURI: String,
+        issuer: String? = nil, issuerRequired: Bool = false
+    ) {
         self.state = state
         self.verifier = verifier
         self.redirectURI = redirectURI
+        self.issuer = issuer
+        self.issuerRequired = issuerRequired
     }
 }
 
@@ -67,6 +83,14 @@ public enum CallbackError: Error, Equatable, Sendable {
     /// Not necessarily an attack — a stale browser tab produces this too — but it must be
     /// refused either way, because the two are indistinguishable from here.
     case stateMismatch
+
+    /// The response named another issuer, named it twice, or omitted it when the server had
+    /// promised it — RFC 9207 §2.4.
+    ///
+    /// Refused whatever else the response holds, an error response included: a code from the
+    /// wrong authorization server is the harm the check exists for, and a forged error from one
+    /// is a way to steer the client.
+    case issuerMismatch
 
     /// The provider reported a failure instead of issuing a code.
     case provider(OAuthError)
@@ -105,6 +129,10 @@ public enum AuthorizationCallback {
             throw CallbackError.stateMismatch
         }
 
+        // RFC 9207 §2.4. After the state, so a forged callback learns nothing from the issuer
+        // check, and before the error is believed, so a forged error is as refused as a forged code.
+        try checkIssuer(in: callback, against: pending, items: items)
+
         if let error = items["error"] {
             throw CallbackError.provider(
                 OAuthError(code: error, description: items["error_description"]))
@@ -114,6 +142,27 @@ public enum AuthorizationCallback {
             throw CallbackError.missingCode
         }
         return code
+    }
+
+    /// Compares the callback's `iss` with the issuer this flow was started against.
+    ///
+    /// An `iss` that is present is compared exactly: RFC 9207 §2.4 asks for a simple string
+    /// comparison, so a trailing slash or another case is another issuer. It is refused if it
+    /// appears twice, because `queryItems(of:)` reads the first and a reader that took the last
+    /// would see a different issuer than this one checked. Absent, it is refused only when the
+    /// server promised it.
+    private static func checkIssuer(
+        in callback: URL, against pending: PendingAuthorization, items: [String: String]
+    ) throws {
+        let occurrences = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+            .queryItems?.filter { $0.name == "iss" }.count ?? 0
+        guard occurrences <= 1 else { throw CallbackError.issuerMismatch }
+        guard let presented = items["iss"] else {
+            if pending.issuerRequired { throw CallbackError.issuerMismatch }
+            return
+        }
+        guard let expected = pending.issuer else { return }
+        guard presented == expected else { throw CallbackError.issuerMismatch }
     }
 
     /// The callback's query parameters.

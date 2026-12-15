@@ -50,6 +50,19 @@ public struct ProviderConfiguration: Sendable, Equatable {
     /// the case needing several has no consumer yet.
     public let resource: URL?
 
+    /// The authorization server's issuer identifier, when known — RFC 9207.
+    ///
+    /// Recorded by discovery. A flow begun from this configuration remembers it, and the callback
+    /// check refuses a response whose `iss` names any other.
+    public let issuer: String?
+
+    /// Whether the server's metadata promised `iss` on every authorization response — RFC 9207
+    /// §3, `authorization_response_iss_parameter_supported`.
+    ///
+    /// When `true` a response without `iss` is refused (§2.4): the promise is what makes its
+    /// absence a sign of something wrong rather than of an older server.
+    public let requiresIssuerInResponse: Bool
+
     /// Creates a provider configuration.
     ///
     /// - Parameters:
@@ -62,6 +75,8 @@ public struct ProviderConfiguration: Sendable, Equatable {
     ///   - scope: The scopes to request, space-separated.
     ///   - authenticationMethod: How the client authenticates at the token endpoint.
     ///   - resource: The RFC 8707 resource indicator, if any.
+    ///   - issuer: The authorization server's issuer, for RFC 9207 checking, if known.
+    ///   - requiresIssuerInResponse: Whether the server promised `iss` on every response.
     public init(
         identifier: String,
         authorizationEndpoint: URL,
@@ -70,7 +85,9 @@ public struct ProviderConfiguration: Sendable, Equatable {
         deviceAuthorizationEndpoint: URL? = nil,
         scope: String,
         authenticationMethod: ClientAuthenticationMethod = .clientSecretBasic,
-        resource: URL? = nil
+        resource: URL? = nil,
+        issuer: String? = nil,
+        requiresIssuerInResponse: Bool = false
     ) {
         self.identifier = identifier
         self.authorizationEndpoint = authorizationEndpoint
@@ -80,6 +97,8 @@ public struct ProviderConfiguration: Sendable, Equatable {
         self.scope = scope
         self.authenticationMethod = authenticationMethod
         self.resource = Self.canonical(resource)
+        self.issuer = issuer
+        self.requiresIssuerInResponse = requiresIssuerInResponse
     }
 
     /// The form RFC 8707 §2 requires: absolute, and without a fragment.

@@ -44,6 +44,10 @@ public struct AuthorizationServerMetadata: Codable, Sendable, Equatable {
     /// on decode, so a server advertising the endpoint read exactly like one that did not.
     public let deviceAuthorizationEndpoint: String?
 
+    /// Whether the server writes its issuer in `iss` on every authorization response — RFC 9207
+    /// §3. Absent means `false`.
+    public let authorizationResponseIssParameterSupported: Bool?
+
     private enum CodingKeys: String, CodingKey {
         case issuer
         case authorizationEndpoint = "authorization_endpoint"
@@ -54,6 +58,7 @@ public struct AuthorizationServerMetadata: Codable, Sendable, Equatable {
         case scopesSupported = "scopes_supported"
         case revocationEndpoint = "revocation_endpoint"
         case deviceAuthorizationEndpoint = "device_authorization_endpoint"
+        case authorizationResponseIssParameterSupported = "authorization_response_iss_parameter_supported"
     }
 
     /// Creates metadata.
@@ -66,7 +71,8 @@ public struct AuthorizationServerMetadata: Codable, Sendable, Equatable {
         grantTypesSupported: [String]? = nil,
         scopesSupported: [String]? = nil,
         revocationEndpoint: String? = nil,
-        deviceAuthorizationEndpoint: String? = nil
+        deviceAuthorizationEndpoint: String? = nil,
+        authorizationResponseIssParameterSupported: Bool? = nil
     ) {
         self.issuer = issuer
         self.authorizationEndpoint = authorizationEndpoint
@@ -77,6 +83,7 @@ public struct AuthorizationServerMetadata: Codable, Sendable, Equatable {
         self.scopesSupported = scopesSupported
         self.revocationEndpoint = revocationEndpoint
         self.deviceAuthorizationEndpoint = deviceAuthorizationEndpoint
+        self.authorizationResponseIssParameterSupported = authorizationResponseIssParameterSupported
     }
 }
 
@@ -150,7 +157,9 @@ extension AuthorizationServerMetadata {
                 try Self.endpoint($0, within: origin)
             },
             scope: scope ?? (scopesSupported ?? []).joined(separator: " "),
-            resource: resource)
+            resource: resource,
+            issuer: issuer,
+            requiresIssuerInResponse: authorizationResponseIssParameterSupported == true)
     }
 
     /// The registration endpoint as a validated URL, if the server offers one.

@@ -247,18 +247,20 @@ public struct OAuthHTTPHandler: Sendable {
         }
 
         let state = formParams["state"]
+        // RFC 9207: named once here and written on every redirect below, success or error.
+        let issuer = await server.getMetadata().issuer
 
         switch action {
         case "deny":
             return buildRedirect(uri: redirectUri, queryItems: [
                 URLQueryItem(name: "error", value: "access_denied"),
                 URLQueryItem(name: "error_description", value: "User denied the authorization request"),
-            ], state: state)
+            ], state: state, issuer: issuer)
 
         case "approve":
             return await handleApproveAction(
                 formParams: formParams, clientId: clientId, redirectUri: redirectUri,
-                state: state, subject: subject)
+                state: state, subject: subject, issuer: issuer)
 
         default:
             return jsonErrorResponse("invalid_request", "Invalid action")
@@ -305,7 +307,7 @@ public struct OAuthHTTPHandler: Sendable {
 
     private func handleApproveAction(
         formParams: [String: String], clientId: String, redirectUri: String, state: String?,
-        subject: String?
+        subject: String?, issuer: String
     ) async -> OAuthHTTPResponse {
         let request = AuthorizationRequest(
             responseType: "code",
@@ -322,7 +324,7 @@ public struct OAuthHTTPHandler: Sendable {
             let response = try await server.handleAuthorizationRequest(request, subject: subject)
             return buildRedirect(uri: redirectUri, queryItems: [
                 URLQueryItem(name: "code", value: response.code),
-            ], state: response.state)
+            ], state: response.state, issuer: issuer)
         } catch let error as OAuthError {
             #if canImport(os)
             logger.debug("OAuth error: \(error.code, privacy: .public)")
@@ -331,7 +333,7 @@ public struct OAuthHTTPHandler: Sendable {
             if let description = error.detail ?? error.standardDescription as String? {
                 items.append(URLQueryItem(name: "error_description", value: description))
             }
-            let redirect = buildRedirect(uri: redirectUri, queryItems: items, state: state)
+            let redirect = buildRedirect(uri: redirectUri, queryItems: items, state: state, issuer: issuer)
             return redirect.statusCode == 302 ? redirect : errorResponse(error)
         } catch {
             #if canImport(os)
@@ -341,13 +343,20 @@ public struct OAuthHTTPHandler: Sendable {
         }
     }
 
-    private func buildRedirect(uri: String, queryItems: [URLQueryItem], state: String?) -> OAuthHTTPResponse {
+    /// An authorization response, as a redirect.
+    ///
+    /// `iss` is on every one — RFC 9207 §2: the success and the error alike. A response without it
+    /// would be the one a client checks least and an attacker most wants to forge.
+    private func buildRedirect(
+        uri: String, queryItems: [URLQueryItem], state: String?, issuer: String
+    ) -> OAuthHTTPResponse {
         var components = URLComponents(string: uri)
         var items = components?.queryItems ?? []
         items.append(contentsOf: queryItems)
         if let state = state {
             items.append(URLQueryItem(name: "state", value: state))
         }
+        items.append(URLQueryItem(name: "iss", value: issuer))
         components?.queryItems = items
         guard let redirectURL = components?.string else {
             return errorResponse(.serverError("Failed to build redirect URL"))
