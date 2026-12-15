@@ -113,6 +113,27 @@ it expires, for a deployment whose clients cannot yet do that.
 generated from the server's own configuration rather than written out separately, so a
 change to what the server accepts cannot drift from what it advertises.
 
+### Building blocks a host routes
+
+Some specifications are provided as functions a host wires to an endpoint, not as endpoints
+``OAuthHTTPHandler`` serves. Naming them here keeps the list of what the handler serves honest.
+
+- **Pushed authorization requests (RFC 9126).** `OAuthServer` stores and redeems a pushed request.
+  There is no handler for the PAR endpoint, and the authorization endpoint does not read
+  `request_uri`.
+- **Request objects (RFC 9101).** `RequestObject.verify` checks a signed request object. The
+  authorization endpoint ignores the `request` parameter, and the metadata does not advertise
+  request-object signing algorithms.
+- **Token exchange (RFC 8693).** `OAuthServer.exchangeToken` performs the exchange. The token
+  endpoint has no `token-exchange` grant case.
+- **Certificate-bound tokens (RFC 8705).** `CertificateBinding` computes and compares the
+  certificate thumbprint. This package issues no certificate-bound token and refuses one at the
+  bearer entry point.
+- **Native applications (RFC 8252).** Loopback redirects match with any port, and what a native
+  client may register is restricted. A claimed `https` redirect is matched as an exact string,
+  because whether a device associates that address with the app is the platform's check; whether
+  a prior grant skips the consent page is the host's decision.
+
 ## Topics
 
 ### The server

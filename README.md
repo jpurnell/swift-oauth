@@ -12,8 +12,9 @@ verifier the server validates.
 SwiftOAuthCore        models · errors · grant types · PKCE · token generation
   ├── SwiftOAuthProvider    issuing and validating
   └── SwiftOAuthClient      obtaining, storing, refreshing
-        └── SwiftOAuthIdentity   an introspected token as a SwiftIdentity subject
-```
+
+An introspected token as a SwiftIdentity subject is a package of its own,
+[swift-oauth-identity](https://github.com/jpurnell/swift-oauth-identity); it moved out of this one at 1.0 (see below).
 
 Neither half depends on the other. A service that only issues tokens never links client code.
 
@@ -73,27 +74,61 @@ prereleases (checked 2026-11-24 with `from: "1.0.0-beta.13"`, which resolved to 
 takes a fix without editing its manifest. This README used to say ranges skip prereleases and asked for an
 exact pin; that was wrong, and exact pins are what blocked resolution when a dependency moved.
 
-Then depend on the half you need — `SwiftOAuthProvider` to issue tokens, `SwiftOAuthClient` to
-consume someone else's, `SwiftOAuthMTLS` only for RFC 8705, `SwiftOAuthIdentity` only to resolve
-access tokens to [SwiftIdentity](https://github.com/jpurnell/swift-identity) subjects.
+Then depend on the half you need: `SwiftOAuthProvider` to issue tokens, `SwiftOAuthClient` to
+consume someone else's, `SwiftOAuthMTLS` only for RFC 8705.
+
+**Resolving an access token to a [SwiftIdentity](https://github.com/jpurnell/swift-identity) subject
+is a separate package.** The `SwiftOAuthIdentity` product moved to
+[swift-oauth-identity](https://github.com/jpurnell/swift-oauth-identity) at 1.0, because its public
+types name SwiftIdentity's and a SwiftIdentity major would otherwise have forced one here. A consumer
+removes `SwiftOAuthIdentity` from its swift-oauth products, adds that package, and changes nothing
+else: the module and every type keep their names. This package no longer depends on `swift-identity`.
 
 **SwiftPM resolves every dependency of this package for every consumer**, whichever product you
-link: AsyncHTTPClient (for `SwiftOAuthMTLS`) and `swift-identity` 1.0.0 or later within 1.x
-(`from: "1.0.0"`, for `SwiftOAuthIdentity`)
-are downloaded and pinned either way, and compiled and linked only if you use the product that
-needs them. [SwiftSigning](https://github.com/jpurnell/SwiftSigning) is linked by every half: it
+link: AsyncHTTPClient (for `SwiftOAuthMTLS`) is downloaded and pinned either way, and compiled and
+linked only if you use the product that needs it.
+[SwiftSigning](https://github.com/jpurnell/SwiftSigning) is linked by every half: it
 is the JWS implementation behind DPoP proofs and request objects, and it sets the swift-crypto
-floor at 5.2.0. To build a signer or a key ring yourself, add it to your own manifest
-(`.upToNextMinor(from: "0.3.0")`) and depend on its `SwiftSigning` and `SwiftSigningCrypto` products. Swift 6.2, macOS 14+ / iOS 17+, and
-Linux (CI runs `swift:6.2`).
+floor at 5.2.0. To build a signer or a key ring yourself, add it to your own manifest and depend on
+its `SwiftSigning` and `SwiftSigningCrypto` products.
+
+**Platforms.** Swift 6.2 or later on macOS 14 and later, iOS 17 and later, and Linux. Those are the
+platforms this package states and tests (Linux in CI on `swift:6.2`). tvOS, watchOS and visionOS are
+not claimed: a package that builds this one for them gets the manifest's defaults and an unchecked
+compile. ML-DSA-87 needs an Apple operating system from 26; earlier ones refuse it at run time as
+unavailable, which is not a build failure.
 
 ## Status
 
-**1.0.0-beta.23.** The full OAuth 2.1 surface: authorization code with mandatory PKCE, refresh
-with rotation, client credentials, the device grant (RFC 8628), token exchange (RFC 8693),
-introspection (RFC 7662), revocation (RFC 7009), dynamic registration (RFC 7591), PAR (RFC
-9126), JAR (RFC 9101), DPoP (RFC 9449), mTLS-bound tokens (RFC 8705), resource indicators (RFC
-8707), and both metadata documents (RFC 8414, RFC 9728).
+**1.0.0-beta.23.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
+with rotation, client credentials, the device grant (RFC 8628), introspection (RFC 7662),
+revocation (RFC 7009), dynamic registration (RFC 7591), resource indicators (RFC 8707), and both
+metadata documents (RFC 8414, RFC 9728). RFC 8252 (OAuth for native apps) is served as scoped
+below.
+
+**Building blocks a host routes or calls**, which this package provides and does not wire to an
+endpoint:
+
+- **Pushed authorization requests (RFC 9126).** `OAuthServer` stores and redeems a pushed request;
+  there is no handler for the PAR endpoint, and the authorization endpoint does not read
+  `request_uri`.
+- **Request objects (RFC 9101).** `RequestObject.verify` checks a signed request object; the
+  authorization endpoint ignores the `request` parameter, and the metadata does not advertise
+  request-object signing algorithms.
+- **Token exchange (RFC 8693).** `OAuthServer.exchangeToken` performs the exchange; the token
+  endpoint has no `token-exchange` grant case, so a host that wants it routes the call itself.
+- **Mutual TLS (RFC 8705).** `SwiftOAuthMTLS` is a client-side mutual-TLS transport, and
+  `CertificateBinding` computes and compares the certificate thumbprint (`x5t#S256`). The provider
+  does not issue certificate-bound tokens, does not read `tls_client_auth`, and refuses a
+  certificate-bound token at the bearer entry point.
+
+**RFC 8252, in words.** Loopback redirects match on the address with any port (section 7.3), and what a
+native application may register is restricted to a loopback address, `localhost`, or a reverse-DNS
+private-use scheme (sections 7 and 8.4). A claimed `https` redirect (section 7.2) is matched as an
+exact string: whether a device associates that address with the app is the platform's check, not
+something an authorization server can make. Whether a prior grant lets a later request skip the
+consent page (section 8.6) is the host's decision, because `ConsentPage` is host-driven. A native
+client holding a secret is not yet treated as public (section 8.5).
 
 DPoP proofs and request objects are signed and verified through SwiftSigning; this package holds
 no JWS, base64url or ECDSA code of its own for them. It signs **ES384** unless a host passes another
@@ -129,7 +164,7 @@ must store the token every response returns. `OAuthServer(rotationPolicy: .reusa
 behaviour. The provider also serves RFC 7009 revocation (route
 `OAuthHTTPHandler.handleRevocationRequest` at `ServedCapabilities.revocation`; both token kinds, and
 revoking a refresh token ends the access tokens of its grant), and `revokeAllTokens(forSubject:)` ends
-everything one user holds. The SQLite schema is at 11, one way.
+everything one user holds. The SQLite schema is at 12, one way.
 
 Client credentials is on both halves, and on the provider it is **opt-in**. A deployment
 issues the grant only if it lists `.clientCredentials` in its `ServedCapabilities`; `.core`
@@ -155,24 +190,7 @@ let tokens = try await client.signIn { authorization in
 What the server sends is checked before it is shown: `https` verification URIs only, and a user
 code with no control or bidirectional-override characters to rewrite the terminal.
 
-`SwiftOAuthIdentity` is the other end: a resource server or sign-in gate that holds an access
-token asks the authorization server about it, and SwiftIdentity's own roster says which local
-subject that provider's `sub` is.
-
-```swift
-let corp = OAuthIdentityStore(
-    introspector: introspector,                       // the issuer's RFC 7662 endpoint
-    issuer: "https://auth.example.com/",
-    audience: .mustInclude("https://dash.example.com"),
-    mapping: people)                                  // a SwiftIdentity store of external identities
-let authenticator = Authenticator(stores: [people, corp], audit: audit, now: { Date() })
-let who = await authenticator.authentication(for: [OAuthAccessToken(tokens.accessToken)])
-```
-
-It fails closed, tells the caller nothing about why, and passes SwiftIdentity's conformance
-suite unchanged.
-
-910 tests as `swift test` counts them (a parameterised test counts once); the quality gate runs with no errors and no warnings. The move to SwiftSigning in beta.18 was built and tested on macOS only: SwiftSigning has not been built on Linux, so the Linux CI run for beta.18 is its first. SwiftSigning 1.0.0, which beta.22 requires, has since been built and tested on Linux x86_64 (all its tests pass); beta.22 itself was tested here on macOS only. Linux CI was green on the commit before beta.12 (the run for `266547c`), `SwiftOAuthIdentity` included; it runs again on the release push. 1.0.0-beta.8 did not build on Linux, because `swift-identity` 0.7.0 did not; beta.9 requires 0.7.1.
+895 tests as `swift test` counts them (a parameterised test counts once), from a run made on 2026-12-15 on macOS after the identity bridge moved out (910 before, 15 of them the bridge's); the quality gate runs with no errors and no warnings. **Linux is not verified for this tree.** The move to SwiftSigning in beta.18 was built and tested on macOS only. SwiftSigning 1.0.0 has been built and tested on Linux x86_64 (all its tests pass), but this package at beta.22 and later was tested here on macOS only, and its last recorded green Linux CI run is the commit before beta.12. CI runs `swift:6.2` on each push to `main`.
 
 Three adoptions exercised it rather than a test suite alone: a host application on the client half,
 SwiftMCPServer and SwiftMCPClient on the provider half. Eight defects in this package were found by a

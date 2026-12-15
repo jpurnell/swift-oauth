@@ -7,6 +7,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed (breaking)
+
+- **The `SwiftOAuthIdentity` product and target are gone, and with them the `swift-identity`
+  dependency.** The bridge from an introspected access token to a SwiftIdentity subject now lives in
+  its own package, [swift-oauth-identity](https://github.com/jpurnell/swift-oauth-identity). Its
+  public types name SwiftIdentity's, so keeping it here meant a SwiftIdentity major would force a
+  swift-oauth major, and every consumer of this package resolved and downloaded `swift-identity`
+  whether it used the bridge or not. This package no longer resolves `swift-identity` at all.
+- **What a consumer changes.** Nothing in the code: the module is still `SwiftOAuthIdentity` and no
+  public type was renamed or altered (`OAuthIdentityStore`, `OAuthAccessToken`,
+  `OAuthIdentityRefusal`, `AudienceRequirement`). In the manifest, remove `SwiftOAuthIdentity` from
+  the `swift-oauth` product list, add
+  `.package(url: "https://github.com/jpurnell/swift-oauth-identity.git", from: "1.0.0")`, and name
+  `.product(name: "SwiftOAuthIdentity", package: "swift-oauth-identity")`. No manifest in the
+  maintainer's workspace named the product (checked 2026-12-15), so no known consumer is affected.
+- `SwiftOAuthConformanceTests` no longer carries `ProviderIdentitySourceTests`; it moved with the
+  bridge, because the question it asks (can the provider be an identity source) needs the bridge to
+  answer.
+
+### Changed
+
+- **The README and DocC state what the code does.** PAR (RFC 9126), request objects (RFC 9101),
+  token exchange (RFC 8693) and mutual TLS (RFC 8705) are described as building blocks a host
+  routes or calls, not as served features: the handler has no PAR endpoint, ignores the `request`
+  parameter, has no token-exchange grant case and issues no certificate-bound token. RFC 8252 is
+  scoped in words (what is matched, what is the platform's, what is the host's). Supported platforms
+  are macOS 14, iOS 17 and Linux; tvOS, watchOS and visionOS are not claimed. The README's schema
+  version (11) was stale and now says 12. No code changed in this entry.
+
 ## [1.0.0-beta.24] — 2026-12-12
 
 SwiftIdentity is now `from: "1.0.0"`; no code change. It was the dual range `"0.11.0"..<"2.0.0"`
