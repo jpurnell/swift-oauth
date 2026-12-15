@@ -46,6 +46,26 @@ struct StorageConformanceTests {
         // that needs a stored thing to be found.
         #expect(report.failures.count + report.inconclusive.count >= 20, "\(report.summary)")
     }
+
+    /// The eight requirements that carry the server's clock have defaults that ignore it, so a
+    /// store written before they existed compiles and silently keeps the wall clock. This makes
+    /// that visible: such a store fails, and the finding says why.
+    @Test("A store that ignores the server's clock fails the clock requirements, and only those")
+    func aStoreOnTheWallClockFails() async {
+        let suite = ProviderStorageConformanceSuite { WallClockStore() }
+        let clock = ProviderStorageConformanceSuite.Requirement.clockCarrying
+        #expect(clock.count == 4)
+        for requirement in clock {
+            let result = await suite.run(requirement)
+            #expect(result.verdict == .failed, "\(requirement.rawValue): \(result.verdict) \(result.detail)")
+            #expect(result.detail.contains("wall clock"), "the finding should say why: \(result.detail)")
+        }
+        // Faithful in every other respect, so the failures above are the clock and nothing else.
+        for requirement in ProviderStorageConformanceSuite.Requirement.allCases where !clock.contains(requirement) {
+            let result = await suite.run(requirement)
+            #expect(result.verdict == .passed, "\(requirement.rawValue): \(result.verdict) \(result.detail)")
+        }
+    }
 }
 
 /// A store that accepts every write and answers every read with "nothing" — correct for the

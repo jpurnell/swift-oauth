@@ -87,6 +87,30 @@ public struct ProviderStorageConformanceSuite: Sendable {
         // Revocation by subject
         case revokeAllTokensForSubject =
             "revoking a subject ends its tokens, unspent codes and approved device codes, and counts them"
+        // The server's clock. The eight `now:` and `issuedAt:` requirements have defaults that
+        // ignore the clock, so a store that never implemented them compiles and silently uses the
+        // wall clock. These four fail it, naming that.
+        case csrfFollowsTheServersClock =
+            "a CSRF token is issued and judged at the clock the server supplies, not the wall clock"
+        case accessTokenFollowsTheServersClock =
+            "an access token is stamped, validated and introspected at the clock the server supplies"
+        case refreshTokenFollowsTheServersClock =
+            "a refresh token is stamped and looked up at the clock the server supplies"
+        case pushedRequestFollowsTheServersClock =
+            "a pushed request is consumed or refused by the clock the server supplies"
+
+        /// The requirements about the server's clock: the ones a store written before the clock
+        /// reached storage fails.
+        ///
+        /// Implementing `generateCSRFToken(…now:)`, `validateCSRFToken(…now:)`,
+        /// `saveAccessToken(…grantId:issuedAt:)`, `validateAccessToken(token:now:)`,
+        /// `introspectAccessToken(token:now:)`, `saveRefreshToken(…grantId:issuedAt:)`,
+        /// `getRefreshTokenInfo(token:now:)` and `consumePushedRequest(…now:)` against the `now`
+        /// they are given, not the machine's, is what clears them.
+        public static var clockCarrying: [Requirement] {
+            [.csrfFollowsTheServersClock, .accessTokenFollowsTheServersClock,
+             .refreshTokenFollowsTheServersClock, .pushedRequestFollowsTheServersClock]
+        }
     }
 
     /// How a requirement came out.
@@ -301,6 +325,10 @@ public struct ProviderStorageConformanceSuite: Sendable {
         case .rotationStoresSuccessor: try await rotationStoresSuccessor(store, &o)
         case .rotationGraceWindow: try await rotationGraceWindow(store, &o)
         case .revokeAllTokensForSubject: try await revokeAllForSubject(store, &o)
+        case .csrfFollowsTheServersClock: try await csrfFollowsTheClock(store, &o)
+        case .accessTokenFollowsTheServersClock: try await accessTokenFollowsTheClock(store, &o)
+        case .refreshTokenFollowsTheServersClock: try await refreshTokenFollowsTheClock(store, &o)
+        case .pushedRequestFollowsTheServersClock: try await pushedRequestFollowsTheClock(store, &o)
         }
     }
 
@@ -946,6 +974,91 @@ public struct ProviderStorageConformanceSuite: Sendable {
         o.expect(try await store.revokeAllTokens(forSubject: "alice") == 0, "a second revocation changed rows")
         o.expect(try await store.revokeAllTokens(forSubject: "nobody-by-that-name") == 0,
                  "an unknown subject changed rows")
+    }
+
+    // MARK: The server's clock
+
+    /// Two instants a wall clock cannot be near: far behind it and far ahead of it. A store that
+    /// judges expiry by the machine's clock instead of by the `now` it was handed fails at least one.
+    private static let clockInstants = [
+        Date(timeIntervalSince1970: 1_000_000_000),
+        Date(timeIntervalSince1970: 4_102_444_800)
+    ]
+
+    private static let clockMessage = "judged by the wall clock, not by the now it was given"
+
+    private static func csrfFollowsTheClock(_ store: any OAuthProviderStorage, _ o: inout Observation) async throws {
+        for base in clockInstants {
+            let live = try await store.generateCSRFToken(
+                clientId: "c1", redirectUri: "https://a/cb", expiresIn: 600, now: base)
+            o.expect(try await store.validateCSRFToken(
+                token: live, clientId: "c1", redirectUri: "https://a/cb", now: base.addingTimeInterval(60)).isValid,
+                     "a CSRF token issued at \(base) and checked a minute later was refused: \(clockMessage)")
+            let late = try await store.generateCSRFToken(
+                clientId: "c1", redirectUri: "https://a/cb", expiresIn: 600, now: base)
+            o.expect(try await store.validateCSRFToken(
+                token: late, clientId: "c1", redirectUri: "https://a/cb", now: base.addingTimeInterval(601))
+                .isValid == false,
+                     "a CSRF token validated after its expiry at \(base): \(clockMessage)")
+        }
+    }
+
+    private static func accessTokenFollowsTheClock(
+        _ store: any OAuthProviderStorage, _ o: inout Observation
+    ) async throws {
+        for (index, base) in clockInstants.enumerated() {
+            let probe = "clock-\(index)"
+            try await store.saveAccessToken(
+                token: probe, clientId: "c1", scope: "read", expiresAt: base.addingTimeInterval(3600),
+                audience: nil, keyThumbprint: nil, certificateThumbprint: nil, subject: "alice",
+                grantId: nil, issuedAt: base)
+            o.expect(isValid(try await store.validateAccessToken(token: probe, now: base.addingTimeInterval(60))),
+                     "a token live at its own clock was refused at \(base): \(clockMessage)")
+            o.expect(isValid(try await store.validateAccessToken(
+                token: probe, now: base.addingTimeInterval(3601))) == false,
+                     "a token past its expiry at its own clock validated at \(base): \(clockMessage)")
+            let live = try await store.introspectAccessToken(token: probe, now: base.addingTimeInterval(60))
+            o.expect(live.active, "a token live at its own clock introspected as inactive at \(base): \(clockMessage)")
+            o.expect(live.issuedAt.map { abs($0.timeIntervalSince(base)) < 1 } == true,
+                     "iat is not the issuedAt the server supplied (\(base)): the store stamped the wall clock")
+            o.expect(try await store.introspectAccessToken(
+                token: probe, now: base.addingTimeInterval(3601)) == IntrospectionResult.inactive,
+                     "a token past its expiry at its own clock introspected as active at \(base): \(clockMessage)")
+        }
+    }
+
+    private static func refreshTokenFollowsTheClock(
+        _ store: any OAuthProviderStorage, _ o: inout Observation
+    ) async throws {
+        for (index, base) in clockInstants.enumerated() {
+            let probe = "clock-refresh-\(index)"
+            try await store.saveRefreshToken(
+                token: probe, clientId: "c1", scope: "read", expiresAt: base.addingTimeInterval(3600),
+                subject: "alice", grantId: nil, issuedAt: base)
+            o.expect(try await store.getRefreshTokenInfo(token: probe, now: base.addingTimeInterval(60)) != nil,
+                     "a refresh token live at its own clock was not found at \(base): \(clockMessage)")
+            o.expect(try await store.getRefreshTokenInfo(token: probe, now: base.addingTimeInterval(3601)) == nil,
+                     "a refresh token past its expiry at its own clock was found at \(base): \(clockMessage)")
+        }
+    }
+
+    private static func pushedRequestFollowsTheClock(
+        _ store: any OAuthProviderStorage, _ o: inout Observation
+    ) async throws {
+        for (index, base) in clockInstants.enumerated() {
+            for (suffix, offset, expectFound) in [("live", 30.0, true), ("dead", 91.0, false)] {
+                let uri = "urn:ietf:params:oauth:request_uri:clock-\(index)-\(suffix)"
+                try await store.savePushedRequest(
+                    requestURI: uri, clientId: "c1", redirectUri: "https://app.example.com/cb",
+                    scope: "read", state: nil, codeChallenge: "ch", codeChallengeMethod: "S256",
+                    expiresAt: base.addingTimeInterval(90))
+                let found = try await store.consumePushedRequest(
+                    requestURI: uri, clientId: "c1", now: base.addingTimeInterval(offset)) != nil
+                o.expect(found == expectFound,
+                         "a pushed request \(expectFound ? "live" : "past its expiry") at its own clock was "
+                         + "\(found ? "consumed" : "refused") at \(base): \(clockMessage)")
+            }
+        }
     }
 
     // MARK: Refresh tokens

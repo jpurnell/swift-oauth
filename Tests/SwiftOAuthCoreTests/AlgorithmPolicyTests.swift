@@ -131,12 +131,15 @@ struct DecisionTripwire {
 
     @Test("ES384's end date is more than 30 days away; if this is red, the 2027-05-01 decision is overdue")
     func es384EndIsNotNear() {
-        let remaining = CompactJWS.es384RemovalDate.timeIntervalSince(Date())
+        // A calendar fact, not a measurement: nothing here is timed, so load cannot move it. It is
+        // a condition on the date, recorded as an issue when it holds, which is the whole test.
+        let redFrom = CompactJWS.es384RemovalDate.addingTimeInterval(-30 * 86_400)
+        let tooClose = Date() >= redFrom
         #expect(
-            remaining > 30 * 86_400,
+            !tooClose,
             """
-            ES384 stops verifying on 2027-06-09 (CompactJWS.es384RemovalDate) and that is now \
-            \(Int(remaining / 86_400)) days away. The owner decision dated 2027-05-01 is due, or overdue: \
+            ES384 stops verifying on 2027-06-09 (CompactJWS.es384RemovalDate) and that is within 30 \
+            days. The owner decision dated 2027-05-01 is due, or overdue: \
             (1) extend CompactJWS.es384RemovalDate, after a review of SwiftSigning's \
             cryptography inventory (a minor release); or (2) make ML-DSA-87 the default signer, which \
             needs the measured size of its DPoP proof against header limits and a counterparty that \

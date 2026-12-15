@@ -55,15 +55,18 @@ struct OAuthStorageBusyStackingTests {
 
         #expect(result.failures == Self.callers)
         #expect(result.busy == Self.callers, "every failure must be temporarily_unavailable")
-        // Stacked, four calls take at least 4 s (each waits the full second). The bound leaves
-        // a loaded machine, which the quality gate is, a second of scheduling slack on top of one
-        // timeout and still sits below the stacked floor.
-        #expect(result.elapsed < 3.0, "took \(result.elapsed) s for \(Self.callers) calls; timeout is 1 s")
-        #expect(result.elapsed >= 0.9, "the first call must still wait the timeout")
-        // Logical, not clocked: one wait of one timeout in all, however many callers queued.
+        // What the old assertion, `elapsed < 3.0`, was for: that four callers did not wait four
+        // timeouts. It measured that with a wall clock, and a wall clock also measures the machine:
+        // a full run on a busy host (the quality gate is one) took 3.2 s and 4.6 s here with the
+        // storage having slept exactly one timeout. The sleeping is counted, not timed, so the
+        // assertion is on the count, relative to the configured timeout: one timeout in all,
+        // however many callers queued. Stacked, it would be `callers` timeouts.
+        let timeout = 1.0
         let waited = await storage.busyWaitStatistics()
-        #expect(waited.seconds <= 1.0, "slept \(waited.seconds) s in total across \(Self.callers) callers")
-        #expect(waited.seconds >= 0.5, "the first call must really wait")
+        #expect(waited.seconds <= timeout, "slept \(waited.seconds) s in total across \(Self.callers) callers")
+        #expect(waited.seconds >= timeout / 2, "the first call must really wait")
+        // A floor survives any load: a call cannot return before the timeout it is waiting out.
+        #expect(result.elapsed >= timeout * 0.9, "the first call must still wait the timeout")
     }
 
     @Test("(a) A lock released after 0.5 s lets every queued call succeed")
@@ -82,7 +85,12 @@ struct OAuthStorageBusyStackingTests {
         try await release.value
 
         #expect(result.failures == 0)
-        #expect(result.elapsed < 2.5)
+        // Not `elapsed < 2.5`: that bound is the machine's as much as the storage's, and failed at
+        // 2.69 s on a loaded host with every call succeeding. What it stood for is "released after
+        // 0.5 s, so nobody waited out the 3 s timeout", and that is a count, not a time: had any
+        // statement reached its budget it would have failed, and the total slept is well short.
+        let waited = await storage.busyWaitStatistics()
+        #expect(waited.seconds < 3.0, "slept \(waited.seconds) s: a call reached its timeout")
         for index in 0..<Self.callers {
             #expect(try await storage.getClient(clientId: "ok-\(index)")?.clientId == "ok-\(index)", "lost write ok-\(index)")
         }
@@ -105,9 +113,12 @@ struct OAuthStorageBusyStackingTests {
         try rival.run("ROLLBACK")
 
         // Released: succeeds at once, however recent the failure was.
-        let started = ProcessInfo.processInfo.systemUptime
+        // "At once" is counted, not timed: no statement met a lock, so none slept.
+        let beforeSave = await storage.busyWaitStatistics()
         try await storage.saveClient(OAuthStorageBusyTests.client("after"))
-        #expect(ProcessInfo.processInfo.systemUptime - started < 1.0)
+        let afterSave = await storage.busyWaitStatistics()
+        #expect(afterSave.statements == beforeSave.statements, "the save met a lock that had been released")
+        #expect(afterSave.seconds == beforeSave.seconds)
         #expect(try await storage.getClient(clientId: "after")?.clientId == "after")
         #expect(try await storage.getClient(clientId: "first-0")?.clientId == nil, "a failed write must not have landed")
 

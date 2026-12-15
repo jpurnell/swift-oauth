@@ -7,6 +7,90 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+The gap-building and test-hardening half of the 1.0 contract. Nothing here removes public API; it adds
+behaviour, five new public enum cases (one on `CallbackError`, four on the conformance `Requirement`),
+defaulted parameters and fields, and fixes tests.
+
+### Policy dates
+
+- **ES384 is accepted through 2027-06-08 and refused from 2027-06-09 (UTC).** ML-DSA-87 is accepted
+  wherever the running process can verify it, on every date. ES256 is never accepted by this package.
+  ES384 stays the default signer.
+- **2027-05-01: the owner decides.** Extend the ES384 date (after a review of SwiftSigning's
+  cryptography inventory), or make ML-DSA-87 the default signer (after the proof's size is measured
+  against header limits, and with a counterparty that verifies it), or both. Each is a minor release.
+  `DecisionTripwire` turns red on 2027-05-09, thirty days before ES384 ends, and says so.
+
+### Added
+
+- **RFC 9207, on the wire.** `OAuthHTTPHandler` writes `iss` (the server's issuer) on every
+  authorization redirect it builds: the approval, the user's denial and an error after approval.
+  `ServerMetadata.authorizationResponseIssParameterSupported` is `true`, published as
+  `authorization_response_iss_parameter_supported`. Before this the README and the surface table
+  said "RFC 9207" and the provider never wrote the parameter.
+- **The client's RFC 9207 check, which did not exist.** `AuthorizationCallback.code(from:matching:)`
+  refuses a callback whose `iss` differs from the issuer the flow was started against, one that carries
+  `iss` twice, and, when the server promised `iss` in its metadata, one that carries none, with the new
+  `CallbackError.issuerMismatch`. It runs after the `state` check and before an `error` is believed, so a
+  forged error from another issuer is as refused as a forged code. `PendingAuthorization` gains
+  `issuer` and `issuerRequired`, `ProviderConfiguration` gains `issuer` and `requiresIssuerInResponse`,
+  `AuthorizationServerMetadata` gains `authorizationResponseIssParameterSupported`, and
+  `AuthorizationServerMetadata.configuration(...)` and `OAuthConnection.beginAuthorization` carry them,
+  so a flow begun from discovery is checked without the caller doing anything. All defaulted.
+  A flow built by hand with no recorded issuer compares nothing, as before.
+- **Clock requirements in `SwiftOAuthProviderConformance`.** Four new `Requirement` cases, listed in
+  `Requirement.clockCarrying`, check the eight storage requirements that carry the server's clock
+  (CSRF, access-token, refresh-token and pushed-request issuance and expiry) at instants far behind and
+  far ahead of the machine's clock. A store that implements none of them, and so keeps the wall clock
+  through the protocol's defaults, now **fails** with a finding that says why. Both shipped stores pass.
+  A third-party store that was conformant against 1.0.0-beta.23 may now report failures: that is the
+  point, and the README's "values recorded and never read back" is the failure class.
+- **`DPoPSession.proof(method:url:issuedAt:)` and `authorizationHeaders(...issuedAt:)`**, defaulting to
+  the clock, as `DPoPProof.create` already did.
+
+### Changed
+
+- **RFC 8252 §8.5: a native client is registered public.** A registration with
+  `application_type: native` that asks for `client_secret_basic` or `client_secret_post` is stored with
+  `token_endpoint_auth_method: none` and no secret, and the registration response says so. The section
+  requires a server to "treat the client as a public client ... and not accept the secret as proof of the
+  client's identity". A web client is untouched. `RedirectURIMatcher`'s documentation now says in words
+  what this package enforces of RFC 8252 (§7.1, §7.3, §8.3, §8.4, §8.5), what it leaves to the platform
+  (§7.2: a claimed `https` redirect is an exact string, and whether the device honours the claim is the
+  platform's association check) and what it leaves to the host (§8.6: consent policy).
+- **`dpop_signing_alg_values_supported` is judged at the server's clock**, the one proofs are verified
+  by, not the wall clock. A server on a clock past the ES384 date no longer advertises ES384.
+- **A new case on a public enum: `CallbackError.issuerMismatch`**, and four on the conformance
+  `Requirement`. These land before the freeze, as the five 1.x rules require.
+
+### Tests
+
+- **No test that signs or verifies ES384 reads the real date.** Found by moving the removal date behind
+  the real clock and running the whole suite: 13 files failed. Each now signs and verifies at one fixed
+  instant inside the window. Two tests that had asserted only "throws any error" were passing after the
+  date for the wrong reason; at a fixed instant they fail for the right one.
+- **Policy pins** for the dates above, and one deliberate time-dependent test (`DecisionTripwire`), the only
+  one in the package that reads the clock.
+- **The flaky `OAuthStorageBusyStackingTests` is fixed at the root.** Its assertions were wall-clock upper
+  bounds (`elapsed < 2.5`, `< 3.0`, `< 1.0`) on code whose property is a count of sleeping: one timeout in
+  all, however many callers queued. Under a loaded host they failed with every call succeeding (2.69 s
+  against 2.5 s in an earlier session, and two of the four tests again in one full run here). They now assert the count, relative to the configured timeout, and keep
+  only a lower bound, which load cannot break. Nothing retries.
+- **Two real processes against one `oauth.db`.** `OAuthStorageTwoProcessTests` starts two processes
+  (`OAuthStorageContender`, a test-support executable in no product), holds the write lock until both are
+  ready, releases both onto it, and reads every row back from a third connection. With the busy timeout
+  removed from the contender, the test fails. The second process is started through `ProcessRunner`
+  (`bounded-io` refuses a bare `Process`), so the package gains one **test-only** dependency,
+  `swift-process-kernel` `from: "1.1.0"`; no product names it.
+- **RFC 9207 and §8.5** each have provider, client and cross-half tests, including the provider's redirect
+  read by the client's check over the real handler.
+
+### Not changed here
+
+- The README's wording about PAR, JAR and mTLS is the documentation pass's.
+- The cryptography inventory: `quality-gate` only advises on it (it "never gates") and reports nothing
+  for this package, so none is added.
+
 ## [1.0.0-beta.24] — 2026-12-12
 
 SwiftIdentity is now `from: "1.0.0"`; no code change. It was the dual range `"0.11.0"..<"2.0.0"`

@@ -1,5 +1,5 @@
 {
-  "originHash" : "d0f81d805bdbe95916979032adcca1e3efc1e41c6c97b5046a43fc4956b1b078",
+  "originHash" : "a2558b773094fac84e1990ba63d1afd285a7fc34b4e18fbb541671e1edea08d9",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -197,6 +197,15 @@
       "state" : {
         "revision" : "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
         "version" : "1.1.1"
+      }
+    },
+    {
+      "identity" : "swift-process-kernel",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jpurnell/swift-process-kernel.git",
+      "state" : {
+        "revision" : "ac69f8304541546d1e87d358ed49fe93cf6777cc",
+        "version" : "1.1.0"
       }
     },
     {
