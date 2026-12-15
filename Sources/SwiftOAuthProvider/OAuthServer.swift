@@ -55,8 +55,16 @@ public actor OAuthServer {
 
     // MARK: - Properties
 
-    private let storage: any OAuthProviderStorage
-    private let issuer: String
+    // Not `private`: the DPoP handling lives in `DPoPTokenEndpoint.swift`, an extension in its
+    // own file so this one does not grow, and an extension in another file cannot see `private`.
+    let storage: any OAuthProviderStorage
+    let issuer: String
+
+    /// Whether this server issues DPoP-bound tokens, and how it checks proofs — RFC 9449.
+    ///
+    /// ``DPoPPolicy/off`` unless the initializer was given another, and then the server behaves
+    /// exactly as it did before DPoP was finished: a `DPoP` header at the token endpoint is ignored.
+    public let dpop: DPoPPolicy
 
     /// The scopes this deployment offers, advertised in both metadata documents.
     ///
@@ -104,7 +112,7 @@ public actor OAuthServer {
     private let rotationGracePeriod: TimeInterval
 
     /// The one clock for issuance stamps and expiry, in every grant.
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
 
     /// Recent wrong user codes, per user, for RFC 8628 §5.1's rate limit on the step where a
     /// person types one. Pruned to the window on every use and capped in size.
@@ -196,6 +204,12 @@ public actor OAuthServer {
     ///     can be used for fewer users signed out by a lost response. Ignored under
     ///     ``RefreshTokenRotationPolicy/reusable``. See
     ///     `project/plans/proposals/2026-11-20_RefreshGraceWindow.md`.
+    ///   - dpop: Whether to issue DPoP-bound tokens — RFC 9449. Defaults to ``DPoPPolicy/off``:
+    ///     a `DPoP` header at the token endpoint is ignored, every token is a `Bearer`, and nothing
+    ///     else changes. ``DPoPPolicy/Mode/optional`` binds a token to a proof when one comes;
+    ///     ``DPoPPolicy/Mode/required`` refuses a token request without one. A store that cannot
+    ///     record a binding (``OAuthProviderStorage/supportsDPoPBinding``) is refused with
+    ///     `server_error` under either, before anything is stored.
     ///   - now: The one clock this server is judged by. It stamps and judges every issuance and
     ///     expiry: the `iat` and `exp` of access tokens, the expiry of refresh tokens,
     ///     authorization codes, CSRF tokens and pushed requests, the device grant's codes, polling
@@ -223,8 +237,10 @@ public actor OAuthServer {
         requireSubject: Bool = false,
         rotationPolicy: RefreshTokenRotationPolicy = .rotating,
         rotationGracePeriod: TimeInterval = 0,
+        dpop: DPoPPolicy = .off,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.dpop = dpop
         self.requireSubject = requireSubject
         self.rotationPolicy = rotationPolicy
         // NaN compares false to everything, so it must not reach `min`/`max`: it would be kept.
@@ -365,7 +381,8 @@ public actor OAuthServer {
             // package's, and are exactly the ones `verifyDPoPProof` accepts on this process
             // today: ML-DSA-87 where it can be verified here, ES384 until its removal date.
             // *Whether* a proof is accepted at all is the consumer's request handling.
-            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? CompactJWS.verifiableAlgorithms() : nil
+            dpopSigningAlgValuesSupported: (served.honoursDPoPProofs || dpop.mode != .off)
+                ? CompactJWS.verifiableAlgorithms() : nil
         )
     }
 
@@ -648,7 +665,8 @@ public actor OAuthServer {
         guard let deviceCode = request.deviceCode, !deviceCode.isEmpty else {
             throw OAuthError.invalidRequest("A device_code is required.")
         }
-        return try await redeemDeviceCode(deviceCode, clientId: request.clientId)
+        return try await redeemDeviceCode(
+            deviceCode, clientId: request.clientId, dpopKeyThumbprint: dpopKey(of: request))
     }
 
     /// Where a user goes to enter a user code: the issuer's `/device`.
@@ -786,13 +804,16 @@ public actor OAuthServer {
     /// - Parameters:
     ///   - deviceCode: The code the device has been polling with.
     ///   - clientId: The client redeeming it.
+    ///   - dpopKeyThumbprint: The thumbprint of the key a verified DPoP proof at this request was
+    ///     made with, or `nil` for none. The access token is bound to it, and so is the refresh
+    ///     token of a public client. The HTTP layer supplies it; ignored under ``DPoPPolicy/off``.
     /// - Returns: The tokens, once the user has approved. They carry the approver as `sub`.
     /// - Throws: `OAuthError.authorizationPending(_:)`, `.slowDown(_:)`, `.accessDenied(_:)`,
     ///   `.expiredToken(_:)` or `.invalidGrant(_:)` as above. `OAuthError.serverError(_:)` if
     ///   this server's configured access- or refresh-token lifetime is not a usable number of
     ///   seconds; the code is left unspent.
     public func redeemDeviceCode(
-        _ deviceCode: String, clientId: String
+        _ deviceCode: String, clientId: String, dpopKeyThumbprint: String? = nil
     ) async throws -> TokenResponse {
         // Before the code's state is even read, and well before it is marked spent: a device
         // code is single-use, so a refusal after that point would cost the user the flow.
@@ -830,6 +851,8 @@ public actor OAuthServer {
             let accessToken = TokenGenerator.generateAccessToken()
             let refreshToken = TokenGenerator.generateRefreshToken()
             let now = clock()
+            let boundKey = dpop.mode == .off ? nil : dpopKeyThumbprint
+            let refreshKey = try await refreshBinding(for: clientId, boundTo: boundKey)
 
             // The user who approved, so introspection can say whose session this is. One grant
             // for both, so revoking the refresh token ends the access token too.
@@ -837,16 +860,16 @@ public actor OAuthServer {
             try await storage.saveAccessToken(
                 token: accessToken, clientId: clientId, scope: scope,
                 expiresAt: now.addingTimeInterval(accessTokenLifetime), audience: nil,
-                keyThumbprint: nil, certificateThumbprint: nil,
+                keyThumbprint: boundKey, certificateThumbprint: nil,
                 subject: subject, grantId: grantId, issuedAt: now)
             try await storage.saveRefreshToken(
                 token: refreshToken, clientId: clientId, scope: scope,
                 expiresAt: now.addingTimeInterval(refreshTokenLifetime), subject: subject,
-                grantId: grantId, issuedAt: now)
+                grantId: grantId, issuedAt: now, keyThumbprint: refreshKey)
 
             return TokenResponse(
                 accessToken: accessToken,
-                tokenType: "Bearer",
+                tokenType: Self.tokenType(boundTo: boundKey),
                 expiresIn: expiresIn,
                 refreshToken: refreshToken,
                 scope: scope)
@@ -1286,6 +1309,7 @@ public actor OAuthServer {
     ///   server's configured access- or refresh-token lifetime is not a usable number of
     ///   seconds — refused before the code is consumed or anything is stored.
     public func handleTokenRequest(_ request: TokenRequest) async throws -> TokenResponse {
+        try await refuseIfDPoPCannotBeServed(request)
         switch request.grantType {
         case "authorization_code":
             return try await handleAuthorizationCodeGrant(request)
@@ -1370,6 +1394,12 @@ public actor OAuthServer {
         // Generate tokens
         let accessToken = TokenGenerator.generateAccessToken()
         let refreshToken: String?
+        // The key the proof at this request was made with, when DPoP is on and one came. The
+        // access token is bound to it; the refresh token only for a public client (RFC 9449
+        // section 5: a confidential client authenticates, so its refresh token is not bound).
+        let boundKey = dpopKey(of: request)
+        let refreshKey = client.tokenEndpointAuthMethod == ClientAuthenticationMethod.none.rawValue
+            ? boundKey : nil
 
         if client.grantTypes.contains("refresh_token") {
             refreshToken = TokenGenerator.generateRefreshToken()
@@ -1403,7 +1433,7 @@ public actor OAuthServer {
             scope: authCode.scope,
             expiresAt: now.addingTimeInterval(accessTokenLifetime),
             audience: audience,
-            keyThumbprint: nil, certificateThumbprint: nil,
+            keyThumbprint: boundKey, certificateThumbprint: nil,
             subject: authCode.subject,
             grantId: grantId,
             issuedAt: now
@@ -1417,13 +1447,14 @@ public actor OAuthServer {
                 expiresAt: now.addingTimeInterval(refreshTokenLifetime),
                 subject: authCode.subject,
                 grantId: grantId,
-                issuedAt: now
+                issuedAt: now,
+                keyThumbprint: refreshKey
             )
         }
 
         return TokenResponse(
             accessToken: accessToken,
-            tokenType: "Bearer",
+            tokenType: Self.tokenType(boundTo: boundKey),
             expiresIn: expiresIn,
             refreshToken: refreshToken,
             scope: authCode.scope
@@ -1468,6 +1499,7 @@ public actor OAuthServer {
         let audience = try resourcePolicy.audience(for: request.resource)
 
         let accessToken = TokenGenerator.generateAccessToken()
+        let boundKey = dpopKey(of: request)
         let issuedAt = clock()
         try await storage.saveAccessToken(
             token: accessToken,
@@ -1475,7 +1507,7 @@ public actor OAuthServer {
             scope: scope,
             expiresAt: issuedAt.addingTimeInterval(clientCredentialsTokenLifetime),
             audience: audience,
-            keyThumbprint: nil, certificateThumbprint: nil,
+            keyThumbprint: boundKey, certificateThumbprint: nil,
             // No resource owner: the client acts for itself, so it is the subject — the
             // convention RFC 9068 §2.2 writes down for exactly this grant.
             subject: request.clientId,
@@ -1485,7 +1517,7 @@ public actor OAuthServer {
 
         return TokenResponse(
             accessToken: accessToken,
-            tokenType: "Bearer",
+            tokenType: Self.tokenType(boundTo: boundKey),
             expiresIn: expiresIn,
             refreshToken: nil,
             scope: scope
@@ -1551,17 +1583,19 @@ public actor OAuthServer {
         guard tokenInfo.clientId == request.clientId else {
             throw OAuthError.invalidGrant(nil)
         }
+        try checkRefreshBinding(tokenInfo, request: request)
 
         // Checked on refresh too. A token that could shed its audience by being refreshed
         // would make the binding good only until the first renewal.
         let audience = try resourcePolicy.audience(for: request.resource)
 
+        let boundKey = dpopKey(of: request)
         let newAccessToken = try await issueRefreshedAccessToken(
-            request, info: tokenInfo, audience: audience)
+            request, info: tokenInfo, audience: audience, boundTo: boundKey)
 
         return TokenResponse(
             accessToken: newAccessToken,
-            tokenType: "Bearer",
+            tokenType: Self.tokenType(boundTo: boundKey),
             expiresIn: expiresIn,
             refreshToken: refreshToken, // Return same refresh token
             scope: tokenInfo.scope
@@ -1583,6 +1617,15 @@ public actor OAuthServer {
     ) async throws -> TokenResponse {
         let audience = try resourcePolicy.audience(for: request.resource)
 
+        // A bound refresh token is checked against the proof's key BEFORE it is spent. Otherwise
+        // whoever holds a stolen one could burn it, or, through the replay path below, end the
+        // whole grant, by presenting it without the key. A spent token has no live row, so this
+        // reads nothing for it and the replay path answers as it always did.
+        if let live = try await storage.getRefreshTokenInfo(token: refreshToken, now: clock()),
+           live.clientId == request.clientId {
+            try checkRefreshBinding(live, request: request)
+        }
+
         // Generated before the claim and handed to the store, which saves it in the same step as
         // it spends the presented token: a token spent with no successor stored cannot be
         // regranted, and cannot be refreshed either.
@@ -1600,11 +1643,13 @@ public actor OAuthServer {
             throw OAuthError.invalidGrant(nil)
         }
 
-        let newAccessToken = try await issueRefreshedAccessToken(request, info: info, audience: audience)
+        let boundKey = dpopKey(of: request)
+        let newAccessToken = try await issueRefreshedAccessToken(
+            request, info: info, audience: audience, boundTo: boundKey)
 
         return TokenResponse(
             accessToken: newAccessToken,
-            tokenType: "Bearer",
+            tokenType: Self.tokenType(boundTo: boundKey),
             expiresIn: expiresIn,
             refreshToken: successor,
             scope: info.scope
@@ -1617,7 +1662,7 @@ public actor OAuthServer {
 
     /// Stores and returns the access token a refresh issues, under the refresh token's grant.
     private func issueRefreshedAccessToken(
-        _ request: TokenRequest, info: RefreshTokenInfo, audience: URL?
+        _ request: TokenRequest, info: RefreshTokenInfo, audience: URL?, boundTo keyThumbprint: String?
     ) async throws -> String {
         let newAccessToken = TokenGenerator.generateAccessToken()
         let issuedAt = clock()
@@ -1627,7 +1672,7 @@ public actor OAuthServer {
             scope: info.scope,
             expiresAt: issuedAt.addingTimeInterval(accessTokenLifetime),
             audience: audience,
-            keyThumbprint: nil, certificateThumbprint: nil,
+            keyThumbprint: keyThumbprint, certificateThumbprint: nil,
             subject: info.subject,
             // The same grant as the refresh token, so revoking either ends both.
             grantId: info.grantId,
@@ -1673,19 +1718,8 @@ public actor OAuthServer {
         _ proof: String, method: String, url: URL, now suppliedNow: Date? = nil
     ) async throws -> DPoPProof.Verified {
         let now = suppliedNow ?? clock()
-        let verified: DPoPProof.Verified
-        do {
-            verified = try DPoPProof.verify(proof, method: method, url: url, now: now)
-        } catch {
-            throw DPoPProofError.invalidProof("The DPoP proof did not verify: \(Self.reason(error))")
-        }
-        // A proof is acceptable until `iat` plus the skew allowance; the record need not
-        // outlive that, and a proof older than it fails verification before reaching here.
-        try await storage.sweepExpiredProofIdentifiers(now: now)
-        let expiresAt = verified.issuedAt.addingTimeInterval(DPoPProof.acceptableClockSkew)
-        guard try await storage.claimProofIdentifier(verified.identifier, expiresAt: expiresAt) else {
-            throw DPoPProofError.replayed
-        }
+        let verified = try checkDPoPProof(proof, method: method, url: url, now: now)
+        try await claimDPoPProof(verified, now: now)
         return verified
     }
 
@@ -1693,7 +1727,7 @@ public actor OAuthServer {
     ///
     /// An algorithm is named by its JOSE name: a client told that `ES256` is not accepted knows
     /// what to change, and one told that the key is missing does not.
-    private static func reason(_ error: any Error) -> String {
+    static func reason(_ error: any Error) -> String {
         switch error {
         case SigningError.algorithmNotAllowed(let algorithm):
             return "the algorithm \(algorithm.rawValue) is not accepted"
@@ -2437,6 +2471,15 @@ public struct TokenRequest: Sendable {
     /// The `device_code` parameter, for the device grant — RFC 8628 §3.4.
     public let deviceCode: String?
 
+    /// The RFC 7638 thumbprint of the key a **verified** DPoP proof at this request was made with —
+    /// RFC 9449 section 5.
+    ///
+    /// Set by the HTTP layer after the proof's signature, method, URL, freshness and nonce checked
+    /// out and its identifier was recorded; `nil` for a request that carried no proof. A caller
+    /// of ``OAuthServer/handleTokenRequest(_:)`` that sets it vouches for a proof it checked
+    /// itself. Ignored under ``DPoPPolicy/off``.
+    public let dpopKeyThumbprint: String?
+
     /// Creates a new token request
     public init(
         grantType: String,
@@ -2448,8 +2491,10 @@ public struct TokenRequest: Sendable {
         refreshToken: String?,
         resource: [URL] = [],
         scope: String? = nil,
-        deviceCode: String? = nil
+        deviceCode: String? = nil,
+        dpopKeyThumbprint: String? = nil
     ) {
+        self.dpopKeyThumbprint = dpopKeyThumbprint
         self.resource = resource
         self.scope = scope
         self.deviceCode = deviceCode

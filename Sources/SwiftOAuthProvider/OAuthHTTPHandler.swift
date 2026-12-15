@@ -405,6 +405,31 @@ public struct OAuthHTTPHandler: Sendable {
     ///   - authHeader: Optional Authorization header for client auth
     /// - Returns: JSON-encoded TokenResponse or error
     public func handleTokenRequest(body: String, authHeader: String?) async -> OAuthHTTPResponse {
+        await handleTokenRequest(body: body, authHeader: authHeader, dpopHeaders: [])
+    }
+
+    /// Handles POST /token, with the `DPoP` headers the request carried — RFC 9449.
+    ///
+    /// The order is fixed, and each step refuses before the next runs, with nothing recorded until
+    /// all have passed: the form is read, the client authenticates (before any proof work, so an
+    /// unauthenticated request costs no signature check and records no identifier), then — only
+    /// when the server's ``DPoPPolicy`` is not ``DPoPPolicy/off`` — more than one header is
+    /// refused, the proof is verified against `POST` and the advertised token endpoint, the nonce
+    /// is checked when the policy has a provider, and last the proof's identifier is recorded.
+    /// The grant then binds to the proof's key. Under ``DPoPPolicy/off`` the headers are not read.
+    ///
+    /// - Parameters:
+    ///   - body: URL-encoded form body.
+    ///   - authHeader: Optional Authorization header for client auth.
+    ///   - dpopHeaders: Every `DPoP` header value on the request, as an array so that two are
+    ///     refused (RFC 9449 section 4.3). Empty for a request with none.
+    /// - Returns: JSON-encoded TokenResponse or error. `400 invalid_dpop_proof` for a bad,
+    ///   repeated or replayed proof; `400 use_dpop_nonce` with a `DPoP-Nonce` header when a nonce is
+    ///   required; `400 invalid_request` when a proof is required and absent; `503` when the
+    ///   replay table is full. A success carries `DPoP-Nonce` when the policy has a nonce provider.
+    public func handleTokenRequest(
+        body: String, authHeader: String?, dpopHeaders: [String]
+    ) async -> OAuthHTTPResponse {
         // Parse URL-encoded form body
         let params = parseFormBody(body)
 
@@ -429,6 +454,9 @@ public struct OAuthHTTPHandler: Sendable {
                 return errorResponse(.invalidClient(nil))
             }
 
+            // After the client, before the grant: see the order in this method's documentation.
+            let dpopKey = try await server.verifyTokenEndpointProof(dpopHeaders: dpopHeaders)
+
             let request = TokenRequest(
                 grantType: grantType,
                 code: params["code"],
@@ -442,7 +470,8 @@ public struct OAuthHTTPHandler: Sendable {
                 // is the one place that decision belongs.
                 resource: Self.formValues(for: "resource", in: body).compactMap { URL(string: $0) },
                 scope: params["scope"],
-                deviceCode: params["device_code"]
+                deviceCode: params["device_code"],
+                dpopKeyThumbprint: dpopKey
             )
 
             let response = try await server.handleTokenRequest(request)
@@ -451,15 +480,26 @@ public struct OAuthHTTPHandler: Sendable {
             let responseData = try encoder.encode(response)
             let responseBody = String(data: responseData, encoding: .utf8) ?? "{}"
 
+            var headers = Self.uncached
+            // RFC 9449 section 8.2: a server that uses nonces may hand the next one out on a success.
+            if let nonce = try await server.currentTokenEndpointNonce() { headers["DPoP-Nonce"] = nonce }
             return OAuthHTTPResponse(
                 statusCode: 200,
                 contentType: "application/json",
                 body: responseBody,
-                headers: [
-                    "Cache-Control": "no-store",
-                    "Pragma": "no-cache"
-                ]
+                headers: headers
             )
+        } catch let error as DPoPProofError {
+            #if canImport(os)
+            logger.debug("DPoP proof refused: \(error.errorCode, privacy: .public)")
+            #endif
+            var headers = Self.uncached
+            if let nonce = error.nonce { headers["DPoP-Nonce"] = nonce }
+            return OAuthHTTPResponse(
+                statusCode: 400,
+                contentType: "application/json",
+                body: Self.errorBody(code: error.errorCode, description: error.errorDescription),
+                headers: headers)
         } catch let error as OAuthError {
             #if canImport(os)
             logger.debug("OAuth error: \(error.code, privacy: .public)")
