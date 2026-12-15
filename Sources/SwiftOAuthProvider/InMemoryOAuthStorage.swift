@@ -71,6 +71,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         var revoked: Bool
         var subject: String?
         var grantId: String?
+        /// The RFC 7638 thumbprint of the DPoP key it is bound to; `nil` when it is not bound.
+        var keyThumbprint: String?
         /// When it was exchanged for a successor; `nil` while unspent.
         var rotatedAt: Date?
         /// The digest of the token it was exchanged for; `nil` until spent, and for a token that
@@ -128,7 +130,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
             redirectUris: client.redirectUris, grantTypes: client.grantTypes,
             tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
             registrationDate: client.registrationDate, applicationType: client.applicationType,
-            scopeCeiling: client.scopeCeiling)
+            scopeCeiling: client.scopeCeiling,
+            dpopBoundAccessTokens: client.dpopBoundAccessTokens)
         let presented = client.clientSecret.map(OAuthStorage.sha256Hex)
         if let existing = clients[client.clientId] {
             // As the SQLite upsert: a public client keeps no secret, anything else keeps the
@@ -329,7 +332,9 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
             subject: record.subject,
             audience: record.audience.map { [$0.absoluteString] },
             expiry: record.expiresAt,
-            issuedAt: record.createdAt)
+            issuedAt: record.createdAt,
+            confirmation: record.keyThumbprint.map { IntrospectionResult.Confirmation(keyThumbprint: $0) },
+            tokenType: record.keyThumbprint == nil ? nil : "DPoP")
     }
 
     /// Revokes one access token. An unknown token is not an error.
@@ -399,10 +404,30 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         grantId: String?,
         issuedAt: Date
     ) throws {
+        try saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId, issuedAt: issuedAt, keyThumbprint: nil)
+    }
+
+    /// Saves a refresh token bound to a DPoP key. See
+    /// ``OAuthProviderStorage/saveRefreshToken(token:clientId:scope:expiresAt:subject:grantId:issuedAt:keyThumbprint:)``.
+    public func saveRefreshToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date,
+        keyThumbprint: String?
+    ) throws {
         refreshTokens[OAuthStorage.sha256Hex(token)] = RefreshRecord(
             clientId: clientId, scope: scope, expiresAt: expiresAt, revoked: false,
-            subject: subject, grantId: grantId, rotatedAt: nil)
+            subject: subject, grantId: grantId, keyThumbprint: keyThumbprint, rotatedAt: nil)
     }
+
+    /// This store records the binding on a refresh token and returns it.
+    public var supportsDPoPBinding: Bool { true }
 
     /// A live refresh token's details, or `nil` if it is unknown, expired or revoked.
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
@@ -415,7 +440,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         if record.revoked || record.rotatedAt != nil || now >= record.expiresAt { return nil }
         return RefreshTokenInfo(
             clientId: record.clientId, scope: record.scope,
-            expiresAt: record.expiresAt, subject: record.subject, grantId: record.grantId)
+            expiresAt: record.expiresAt, subject: record.subject, grantId: record.grantId,
+            keyThumbprint: record.keyThumbprint)
     }
 
     /// Spends a live refresh token for rotation, once. See
@@ -436,7 +462,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         refreshTokens[key] = record
         return .claimed(RefreshTokenInfo(
             clientId: record.clientId, scope: record.scope, expiresAt: record.expiresAt,
-            subject: record.subject, grantId: record.grantId))
+            subject: record.subject, grantId: record.grantId,
+            keyThumbprint: record.keyThumbprint))
     }
 
     /// Rotates a refresh token and answers a retry inside the grace period. See
@@ -452,7 +479,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         func info(_ record: RefreshRecord) -> RefreshTokenInfo {
             RefreshTokenInfo(
                 clientId: record.clientId, scope: record.scope, expiresAt: record.expiresAt,
-                subject: record.subject, grantId: record.grantId)
+                subject: record.subject, grantId: record.grantId,
+                keyThumbprint: record.keyThumbprint)
         }
 
         if let spentAt = record.rotatedAt {
@@ -473,8 +501,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
             refreshTokens[key] = record
             refreshTokens[successorKey] = RefreshRecord(
                 clientId: record.clientId, scope: record.scope, expiresAt: record.expiresAt,
-                revoked: false, subject: record.subject, grantId: grantId, rotatedAt: nil,
-                replacedBy: nil)
+                revoked: false, subject: record.subject, grantId: grantId,
+                keyThumbprint: record.keyThumbprint, rotatedAt: nil, replacedBy: nil)
             return .regranted(info(record))
         }
 
@@ -485,8 +513,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         refreshTokens[key] = record
         refreshTokens[successorKey] = RefreshRecord(
             clientId: record.clientId, scope: record.scope, expiresAt: record.expiresAt,
-            revoked: false, subject: record.subject, grantId: record.grantId, rotatedAt: nil,
-            replacedBy: nil)
+            revoked: false, subject: record.subject, grantId: record.grantId,
+            keyThumbprint: record.keyThumbprint, rotatedAt: nil, replacedBy: nil)
         return .claimed(info(record))
     }
 
@@ -685,6 +713,19 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
     /// check and the insert one step, so concurrent callers cannot both win.
     public func claimProofIdentifier(_ identifier: String, expiresAt: Date) throws -> Bool {
         guard proofIdentifiers[identifier] == nil else { return false }
+        proofIdentifiers[identifier] = expiresAt
+        return true
+    }
+
+    /// As ``claimProofIdentifier(_:expiresAt:)``, for a table that holds at most `maximumTracked`.
+    public func claimProofIdentifier(
+        _ identifier: String, expiresAt: Date, maximumTracked: Int
+    ) throws -> Bool {
+        guard proofIdentifiers[identifier] == nil else { return false }
+        guard proofIdentifiers.count < maximumTracked else {
+            throw OAuthError.temporarilyUnavailable(
+                "The replay table for DPoP proofs is full. Try again shortly.")
+        }
         proofIdentifiers[identifier] = expiresAt
         return true
     }

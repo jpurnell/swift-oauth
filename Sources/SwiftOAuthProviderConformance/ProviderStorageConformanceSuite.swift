@@ -71,6 +71,11 @@ public struct ProviderStorageConformanceSuite: Sendable {
         // DPoP proof identifiers
         case proofIdentifierIsClaimedOnce = "a DPoP jti is claimed once, independently of others, and again only after its window is swept"
         case proofIdentifierClaimIsAtomic = "concurrent claims of one DPoP jti succeed exactly once"
+        case proofTableIsBounded =
+            "a new DPoP jti at the row cap is refused as temporarily unavailable, a held one is a replay, and nothing is evicted"
+        // DPoP key binding (RFC 9449)
+        case dpopBinding =
+            "a store says it records DPoP bindings, and returns a refresh token's through lookup, claim and rotation and an access token's through introspection"
         // Grants (RFC 7009 §2.1)
         case grantRevocation =
             "revoking a grant ends exactly the access and refresh tokens carrying it, and counts them"
@@ -294,6 +299,8 @@ public struct ProviderStorageConformanceSuite: Sendable {
         case .pushedRequestIsSingleUse: try await pushedRequest(store, &o)
         case .proofIdentifierIsClaimedOnce: try await proofClaimedOnce(store, &o)
         case .proofIdentifierClaimIsAtomic: try await proofClaimIsAtomic(store, &o)
+        case .proofTableIsBounded: try await proofTableIsBounded(store, &o)
+        case .dpopBinding: try await dpopBinding(store, &o)
         case .grantRevocation: try await grantRevocation(store, &o)
         case .refreshRevocationByOwner: try await refreshRevocationByOwner(store, &o)
         case .refreshClaimIsOnce: try await refreshClaimIsOnce(store, &o)
@@ -1191,6 +1198,64 @@ public struct ProviderStorageConformanceSuite: Sendable {
                  "identifiers past their window were not both swept")
         o.expect(try await store.claimProofIdentifier("jti-a", expiresAt: start.addingTimeInterval(900)),
                  "an identifier past its swept window could not be claimed again")
+    }
+
+    private static func proofTableIsBounded(
+        _ store: any OAuthProviderStorage, _ o: inout Observation
+    ) async throws {
+        let expiry = future
+        for index in 0..<2 {
+            o.control(try await store.claimProofIdentifier("cap-\(index)", expiresAt: expiry, maximumTracked: 2),
+                      "an identifier was refused below the cap")
+        }
+        var refused = false
+        do {
+            _ = try await store.claimProofIdentifier("cap-2", expiresAt: expiry, maximumTracked: 2)
+        } catch OAuthError.temporarilyUnavailable {
+            refused = true
+        }
+        o.expect(refused, "a new identifier at the cap was not refused as temporarily unavailable")
+        o.expect(try await store.claimProofIdentifier("cap-0", expiresAt: expiry, maximumTracked: 2) == false,
+                 "a held identifier at the cap was not reported as a replay")
+        o.expect(try await store.sweepExpiredProofIdentifiers(now: Date()) == 0,
+                 "a live identifier was dropped to make room")
+    }
+
+    private static func dpopBinding(_ store: any OAuthProviderStorage, _ o: inout Observation) async throws {
+        o.control(await store.supportsDPoPBinding, "the store does not say it records DPoP bindings")
+        let thumbprint = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"
+        try await store.saveRefreshToken(
+            token: "bound-1", clientId: "c1", scope: "read", expiresAt: future, subject: "u1",
+            grantId: "g1", issuedAt: Date(), keyThumbprint: thumbprint)
+        o.expect(try await store.getRefreshTokenInfo(token: "bound-1")?.keyThumbprint == thumbprint,
+                 "a refresh token's binding was not returned by lookup")
+        let claim = try await store.rotateRefreshToken(
+            token: "bound-1", clientId: "c1", defaultGrantId: "g", successor: "bound-2",
+            gracePeriod: 0, now: Date())
+        if case .claimed(let info) = claim {
+            o.expect(info.keyThumbprint == thumbprint, "a claimed refresh token did not report its binding")
+        } else {
+            o.fail("a bound refresh token was not claimed for rotation")
+        }
+        o.expect(try await store.getRefreshTokenInfo(token: "bound-2")?.keyThumbprint == thumbprint,
+                 "a rotated successor did not keep the predecessor's binding")
+        try await store.saveRefreshToken(
+            token: "plain-1", clientId: "c1", scope: "read", expiresAt: future, subject: "u1")
+        o.expect(try await store.getRefreshTokenInfo(token: "plain-1")?.keyThumbprint == nil,
+                 "an unbound refresh token came back bound")
+        try await store.saveAccessToken(
+            token: "at-bound", clientId: "c1", scope: "read", expiresAt: future, audience: nil,
+            keyThumbprint: thumbprint, certificateThumbprint: nil, subject: "u1")
+        try await store.saveClient(RegisteredClient(
+            clientId: "dpop-client", clientSecret: nil, clientName: "App",
+            redirectUris: ["https://app.example.com/cb"], grantTypes: ["authorization_code"],
+            tokenEndpointAuthMethod: "none", registrationDate: Date(timeIntervalSince1970: 1_700_000_000),
+            dpopBoundAccessTokens: true))
+        o.expect(try await store.getClient(clientId: "dpop-client")?.dpopBoundAccessTokens == true,
+                 "a client's dpop_bound_access_tokens flag was not returned")
+        let introspected = try await store.introspectAccessToken(token: "at-bound")
+        o.expect(introspected.confirmation?.keyThumbprint == thumbprint && introspected.tokenType == "DPoP",
+                 "a bound access token did not introspect with cnf.jkt and token_type DPoP")
     }
 
     private static func proofClaimIsAtomic(

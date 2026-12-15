@@ -402,7 +402,9 @@ public actor OAuthServer {
             audience: stored.audience,
             expiry: stored.expiry,
             issuedAt: stored.issuedAt,
-            issuer: issuer)
+            issuer: issuer,
+            confirmation: stored.confirmation,
+            tokenType: stored.tokenType)
     }
 
     // MARK: - Token Exchange (RFC 8693)
@@ -923,7 +925,8 @@ public actor OAuthServer {
             grantTypes: request.grantTypes,
             tokenEndpointAuthMethod: request.tokenEndpointAuthMethod,
             registrationDate: clock(),
-            applicationType: request.applicationType
+            applicationType: request.applicationType,
+            dpopBoundAccessTokens: request.dpopBoundAccessTokens
         )
 
         try await storage.saveClient(client)
@@ -935,7 +938,8 @@ public actor OAuthServer {
             redirectUris: request.redirectUris,
             grantTypes: request.grantTypes,
             tokenEndpointAuthMethod: request.tokenEndpointAuthMethod,
-            applicationType: request.applicationType
+            applicationType: request.applicationType,
+            dpopBoundAccessTokens: request.dpopBoundAccessTokens
         )
     }
 
@@ -2269,6 +2273,25 @@ public struct ClientRegistrationResponse: Codable, Sendable {
     /// point of MCP `2026-07-28` requiring the field: a silent disagreement here is exactly the
     /// redirect-URI conflict it guards against.
     public let applicationType: ApplicationType
+    /// Whether this client's tokens must be DPoP-bound, echoed so the client can confirm the
+    /// server recorded what it declared — RFC 9449 section 5.2. Written to the wire only when
+    /// `true`, so a response for a client that did not ask is byte-for-byte what it was.
+    public let dpopBoundAccessTokens: Bool
+
+    init(
+        clientId: String, clientSecret: String?, clientName: String, redirectUris: [String],
+        grantTypes: [String], tokenEndpointAuthMethod: String, applicationType: ApplicationType,
+        dpopBoundAccessTokens: Bool = false
+    ) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+        self.clientName = clientName
+        self.redirectUris = redirectUris
+        self.grantTypes = grantTypes
+        self.tokenEndpointAuthMethod = tokenEndpointAuthMethod
+        self.applicationType = applicationType
+        self.dpopBoundAccessTokens = dpopBoundAccessTokens
+    }
 
     private enum CodingKeys: String, CodingKey {
         case clientId = "client_id"
@@ -2278,6 +2301,34 @@ public struct ClientRegistrationResponse: Codable, Sendable {
         case grantTypes = "grant_types"
         case tokenEndpointAuthMethod = "token_endpoint_auth_method"
         case applicationType = "application_type"
+        case dpopBoundAccessTokens = "dpop_bound_access_tokens"
+    }
+
+    /// Decodes a response, reading an absent `dpop_bound_access_tokens` as `false`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        clientId = try container.decode(String.self, forKey: .clientId)
+        clientSecret = try container.decodeIfPresent(String.self, forKey: .clientSecret)
+        clientName = try container.decode(String.self, forKey: .clientName)
+        redirectUris = try container.decode([String].self, forKey: .redirectUris)
+        grantTypes = try container.decode([String].self, forKey: .grantTypes)
+        tokenEndpointAuthMethod = try container.decode(String.self, forKey: .tokenEndpointAuthMethod)
+        applicationType = try container.decode(ApplicationType.self, forKey: .applicationType)
+        dpopBoundAccessTokens =
+            try container.decodeIfPresent(Bool.self, forKey: .dpopBoundAccessTokens) ?? false
+    }
+
+    /// Encodes a response, writing `dpop_bound_access_tokens` only when it is `true`.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(clientId, forKey: .clientId)
+        try container.encodeIfPresent(clientSecret, forKey: .clientSecret)
+        try container.encode(clientName, forKey: .clientName)
+        try container.encode(redirectUris, forKey: .redirectUris)
+        try container.encode(grantTypes, forKey: .grantTypes)
+        try container.encode(tokenEndpointAuthMethod, forKey: .tokenEndpointAuthMethod)
+        try container.encode(applicationType, forKey: .applicationType)
+        if dpopBoundAccessTokens { try container.encode(true, forKey: .dpopBoundAccessTokens) }
     }
 }
 
