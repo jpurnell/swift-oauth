@@ -9,6 +9,10 @@ import SwiftOAuthCore
 /// changes, which is what lets every deployment move to a build that has it.
 ///
 /// ```swift
+/// import SwiftOAuthCore
+///
+/// let storage = InMemoryOAuthStorage()
+/// let issuer = "https://auth.example.com"
 /// let server = OAuthServer(
 ///     storage: storage, issuer: issuer, scopesSupported: nil, served: .core,
 ///     resourceIdentity: .colocated,
