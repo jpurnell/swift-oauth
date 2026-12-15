@@ -43,7 +43,8 @@ struct RequestObjectTests {
 
         let request = try RequestObject.verify(
             token, clientId: "client-1", issuer: "https://mcp.example.com",
-            using: try keys(key))
+            using: try keys(key),
+            now: TestInstant.signing)
 
         #expect(request.scope == "read")
         #expect(request.state == "xyz")
@@ -66,7 +67,8 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(otherKey))
+                using: try keys(otherKey),
+                now: TestInstant.signing)
         }
     }
 
@@ -82,7 +84,8 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(key))
+                using: try keys(key),
+                now: TestInstant.signing)
         }
     }
 
@@ -98,7 +101,8 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(key))
+                using: try keys(key),
+                now: TestInstant.signing)
         }
     }
 
@@ -117,7 +121,8 @@ struct RequestObjectTests {
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(key))
+                using: try keys(key),
+                now: TestInstant.signing)
         }
     }
 
@@ -127,13 +132,14 @@ struct RequestObjectTests {
         let token = try signedRequest([
             "iss": "client-1", "aud": "https://mcp.example.com",
             "client_id": "client-1", "redirect_uri": "https://app.example.com/callback",
-            "exp": Date().addingTimeInterval(-60).timeIntervalSince1970
+            "exp": TestInstant.signing.addingTimeInterval(-60).timeIntervalSince1970
         ])
 
         #expect(throws: (any Error).self) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(key))
+                using: try keys(key),
+                now: TestInstant.signing)
         }
     }
 
@@ -148,7 +154,8 @@ struct RequestObjectTests {
 
         let request = try RequestObject.verify(
             token, clientId: "client-1", issuer: "https://mcp.example.com",
-            using: try keys(key))
+            using: try keys(key),
+            now: TestInstant.signing)
 
         #expect(request.redirectUri == "https://app.example.com/callback")
     }
@@ -169,7 +176,8 @@ struct RequestObjectTests {
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try keys(key))
+                using: try keys(key),
+                now: TestInstant.signing)
         }
     }
 }

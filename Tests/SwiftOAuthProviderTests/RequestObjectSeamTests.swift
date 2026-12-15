@@ -23,10 +23,11 @@ struct RequestObjectSeamTests {
     private func verify(_ token: String, keys: KeyRing, earlier: Bool? = nil) throws -> RequestObject {
         guard let earlier else {
             // The default, as a caller who passes nothing gets it.
-            return try RequestObject.verify(token, clientId: Known.clientId, issuer: Known.issuer, using: keys)
+            return try RequestObject.verify(token, clientId: Known.clientId, issuer: Known.issuer, using: keys, now: TestInstant.signing)
         }
         return try RequestObject.verify(
-            token, clientId: Known.clientId, issuer: Known.issuer, using: keys, acceptingEarlierTokens: earlier)
+            token, clientId: Known.clientId, issuer: Known.issuer, using: keys, acceptingEarlierTokens: earlier,
+            now: TestInstant.signing)
     }
 
     @Test("The type is the one RFC 9101 registers")

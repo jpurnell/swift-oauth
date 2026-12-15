@@ -22,7 +22,8 @@ struct RequestObjectMalformedClaimsTests {
         #expect(throws: RequestObject.Failure.malformedClaims) {
             _ = try RequestObject.verify(
                 token, clientId: "client-1", issuer: "https://mcp.example.com",
-                using: try KeyRing([key.publicKey]))
+                using: try KeyRing([key.publicKey]),
+                now: TestInstant.signing)
         }
     }
 }

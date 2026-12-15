@@ -61,7 +61,7 @@ struct ES384KnownAnswerTests {
 
     @Test("A JWS signed outside this package with ES384 verifies")
     func externalTokenVerifies() throws {
-        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
+        let payload = try CompactJWS.verify(Self.externalJWS, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
 
         #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
@@ -74,7 +74,8 @@ struct ES384KnownAnswerTests {
 
         #expect(throws: SigningError.invalidSignature) {
             _ = try CompactJWS.verify(
-                tampered, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
+                tampered, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true,
+                now: TestInstant.signing)
         }
     }
 
@@ -141,7 +142,7 @@ struct ES384WireShapeTests {
     @Test("A proof's header declares ES384 and carries a P-384 JWK")
     func proofHeaderCarriesP384Key() throws {
         let url = try #require(URL(string: "https://api.example.com/resource"))
-        let proof = try DPoPProof.create(method: "GET", url: url, using: try ECDSAP384Signer.generate())
+        let proof = try DPoPProof.create(method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: TestInstant.signing)
         let header = try object(try #require(proof.split(separator: ".").first))
         let jwk = try #require(header["jwk"] as? [String: Any])
 
@@ -190,7 +191,8 @@ struct ES256RefusalTests {
 
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
             _ = try CompactJWS.verify(
-                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType)
+                token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType,
+                now: TestInstant.signing)
         }
     }
 
@@ -205,7 +207,7 @@ struct ES256RefusalTests {
         let token = "\(input).\(Base64URL.encode(signature.rawRepresentation))"
 
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
-            _ = try CompactJWS.verify(token, using: try keys(key.publicKey), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(key.publicKey), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -217,7 +219,8 @@ struct ES256RefusalTests {
         #expect(throws: SigningError.invalidSignature) {
             _ = try CompactJWS.verify(
                 token, using: try keys(P384.Signing.PrivateKey().publicKey), type: CompactJWS.genericType,
-                acceptingEarlierTokens: true)
+                acceptingEarlierTokens: true,
+                now: TestInstant.signing)
         }
     }
 
@@ -231,7 +234,7 @@ struct ES256RefusalTests {
             payload: #"{"htm":"GET","htu":"file:///resource","iat":1,"jti":"a"}"#, key: key)
 
         #expect(throws: SigningError.algorithmNotAllowed(.ecdsaP256SHA256)) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -245,7 +248,7 @@ struct ES256RefusalTests {
         // A P-256 JWK used to be unreadable here. It is now read as what it is, and refused
         // for the disagreement between the header and the key.
         #expect(throws: SigningError.algorithmKeyMismatch) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -258,7 +261,7 @@ struct ES256RefusalTests {
             key: P256.Signing.PrivateKey())
 
         #expect(throws: DPoPProof.Failure.missingKey) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -268,7 +271,7 @@ struct ES256RefusalTests {
             header: #"{"typ":"dpop+jwt","alg":"ES384"}"#, payload: "{}", key: P256.Signing.PrivateKey())
 
         #expect(throws: DPoPProof.Failure.missingKey) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 }

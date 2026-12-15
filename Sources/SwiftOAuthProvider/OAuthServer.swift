@@ -365,7 +365,10 @@ public actor OAuthServer {
             // package's, and are exactly the ones `verifyDPoPProof` accepts on this process
             // today: ML-DSA-87 where it can be verified here, ES384 until its removal date.
             // *Whether* a proof is accepted at all is the consumer's request handling.
-            dpopSigningAlgValuesSupported: served.honoursDPoPProofs ? CompactJWS.verifiableAlgorithms() : nil
+            // Judged at this server's clock, the one `verifyDPoPProof` judges the proof by, so the
+            // list and the verdict cannot disagree about whether ES384 has ended.
+            dpopSigningAlgValuesSupported: served.honoursDPoPProofs
+                ? CompactJWS.verifiableAlgorithms(now: clock()) : nil
         )
     }
 

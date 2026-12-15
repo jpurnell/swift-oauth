@@ -34,8 +34,8 @@ struct DPoPCrossHalfTests {
         let storage = try OAuthStorage(path: ":memory:")
 
         // The provider verifies a proof the client made, and binds a token to what it saw.
-        let proof = try session.proof(method: "POST", url: endpoint)
-        let verified = try DPoPProof.verify(proof, method: "POST", url: endpoint)
+        let proof = try session.proof(method: "POST", url: endpoint, issuedAt: TestInstant.signing)
+        let verified = try DPoPProof.verify(proof, method: "POST", url: endpoint, now: TestInstant.signing)
         try await storage.saveAccessToken(
             token: "bound", clientId: "c1", scope: "read",
             expiresAt: Date().addingTimeInterval(3600), audience: nil,
@@ -62,7 +62,8 @@ struct DPoPCrossHalfTests {
         let storage = try OAuthStorage(path: ":memory:")
 
         let issued = try DPoPProof.verify(
-            try legitimate.proof(method: "POST", url: endpoint), method: "POST", url: endpoint)
+            try legitimate.proof(method: "POST", url: endpoint, issuedAt: TestInstant.signing), method: "POST", url: endpoint,
+            now: TestInstant.signing)
         try await storage.saveAccessToken(
             token: "stolen-later", clientId: "c1", scope: "read",
             expiresAt: Date().addingTimeInterval(3600), audience: nil,
@@ -70,7 +71,8 @@ struct DPoPCrossHalfTests {
 
         // The thief has the token and makes a technically valid proof — with their own key.
         let thiefProof = try DPoPProof.verify(
-            try thief.proof(method: "GET", url: endpoint), method: "GET", url: endpoint)
+            try thief.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing), method: "GET", url: endpoint,
+            now: TestInstant.signing)
 
         let result = try await storage.validateAccessToken(token: "stolen-later")
         guard case .valid(let token) = result else {
@@ -94,13 +96,13 @@ struct DPoPCrossHalfTests {
         let endpoint = try url("https://api.example.com/resource")
         let storage = try OAuthStorage(path: ":memory:")
 
-        let proof = try session.proof(method: "GET", url: endpoint)
-        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint)
+        let proof = try session.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing)
+        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint, now: TestInstant.signing)
         let expiry = verified.issuedAt.addingTimeInterval(DPoPProof.acceptableClockSkew)
 
         #expect(try await storage.claimProofIdentifier(verified.identifier, expiresAt: expiry))
         // The same proof presented again — captured in transit, say.
-        let replayed = try DPoPProof.verify(proof, method: "GET", url: endpoint)
+        let replayed = try DPoPProof.verify(proof, method: "GET", url: endpoint, now: TestInstant.signing)
         #expect(try await storage.claimProofIdentifier(replayed.identifier, expiresAt: expiry) == false,
                 "the same proof was accepted twice")
     }
@@ -117,9 +119,11 @@ struct DPoPCrossHalfTests {
         let expiry = Date().addingTimeInterval(DPoPProof.acceptableClockSkew)
 
         let first = try DPoPProof.verify(
-            try session.proof(method: "GET", url: endpoint), method: "GET", url: endpoint)
+            try session.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing), method: "GET", url: endpoint,
+            now: TestInstant.signing)
         let second = try DPoPProof.verify(
-            try session.proof(method: "GET", url: endpoint), method: "GET", url: endpoint)
+            try session.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing), method: "GET", url: endpoint,
+            now: TestInstant.signing)
 
         #expect(try await storage.claimProofIdentifier(first.identifier, expiresAt: expiry))
         #expect(try await storage.claimProofIdentifier(second.identifier, expiresAt: expiry),

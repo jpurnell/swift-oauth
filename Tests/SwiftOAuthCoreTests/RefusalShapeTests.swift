@@ -44,7 +44,7 @@ struct RefusalShapeTests {
     func headerNotJSON() throws {
         let token = try signed(header: "not json", payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -52,7 +52,7 @@ struct RefusalShapeTests {
     func headerNotObject() throws {
         let token = try signed(header: #"["ES384"]"#, payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -60,7 +60,7 @@ struct RefusalShapeTests {
     func headerWithoutAlg() throws {
         let token = try signed(header: #"{"typ":"JWT"}"#, payload: "{}")
         #expect(throws: SigningError.unrecognizedAlgorithm) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -69,7 +69,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 7, count: 10)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
         }
     }
 
@@ -78,7 +78,7 @@ struct RefusalShapeTests {
         let input = "\(segment(#"{"alg":"ES384"}"#)).\(segment("{}"))"
         let token = "\(input).\(Base64URL.encode(Data(repeating: 0, count: 96)))"
         #expect(throws: SigningError.invalidSignature) {
-            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true)
+            _ = try CompactJWS.verify(token, using: try keys(), type: CompactJWS.genericType, acceptingEarlierTokens: true, now: TestInstant.signing)
         }
     }
 
@@ -88,7 +88,7 @@ struct RefusalShapeTests {
     func dpopHeaderNotJSON() throws {
         let proof = try signed(header: "garbage", payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -96,7 +96,7 @@ struct RefusalShapeTests {
     func dpopHeaderNotObject() throws {
         let proof = try signed(header: "[1,2]", payload: "{}")
         #expect(throws: SigningError.malformedJWS) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -104,7 +104,7 @@ struct RefusalShapeTests {
     func dpopWrongType() throws {
         let proof = try signed(header: try dpopHeader(typ: "JWT"), payload: "{}")
         #expect(throws: DPoPProof.Failure.wrongType) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -117,7 +117,7 @@ struct RefusalShapeTests {
         let jwk = #"{"kty":"EC","crv":"P-384","x":"\#(x)","y":"\#(x)"}"#
         let proof = try signed(header: try dpopHeader(jwk: jwk), payload: "{}")
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -125,7 +125,7 @@ struct RefusalShapeTests {
     func dpopClaimsNotJSON() throws {
         let proof = try signed(header: try dpopHeader(), payload: "not json")
         #expect(throws: DPoPProof.Failure.malformedClaims) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -133,7 +133,7 @@ struct RefusalShapeTests {
     func dpopClaimsNotObject() throws {
         let proof = try signed(header: try dpopHeader(), payload: "[]")
         #expect(throws: DPoPProof.Failure.malformedClaims) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 
@@ -141,7 +141,7 @@ struct RefusalShapeTests {
     func dpopClaimsWithoutIdentifier() throws {
         let proof = try signed(header: try dpopHeader(), payload: #"{"iat":1,"htm":"GET"}"#)
         #expect(throws: DPoPProof.Failure.malformedClaims) {
-            _ = try DPoPProof.verify(proof, method: "GET", url: url)
+            _ = try DPoPProof.verify(proof, method: "GET", url: url, now: TestInstant.signing)
         }
     }
 

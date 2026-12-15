@@ -22,8 +22,8 @@ struct DPoPClientTests {
         let session = try DPoPSession()
         let endpoint = try url("https://api.example.com/resource")
 
-        let header = try session.proof(method: "POST", url: endpoint)
-        let verified = try DPoPProof.verify(header, method: "POST", url: endpoint)
+        let header = try session.proof(method: "POST", url: endpoint, issuedAt: TestInstant.signing)
+        let verified = try DPoPProof.verify(header, method: "POST", url: endpoint, now: TestInstant.signing)
 
         #expect(verified.thumbprint == session.keyThumbprint)
     }
@@ -39,9 +39,11 @@ struct DPoPClientTests {
         let b = try url("https://api.example.com/two")
 
         let first = try DPoPProof.verify(
-            try session.proof(method: "GET", url: a), method: "GET", url: a)
+            try session.proof(method: "GET", url: a, issuedAt: TestInstant.signing), method: "GET", url: a,
+            now: TestInstant.signing)
         let second = try DPoPProof.verify(
-            try session.proof(method: "GET", url: b), method: "GET", url: b)
+            try session.proof(method: "GET", url: b, issuedAt: TestInstant.signing), method: "GET", url: b,
+            now: TestInstant.signing)
 
         #expect(first.thumbprint == second.thumbprint)
         #expect(first.thumbprint == session.keyThumbprint)
@@ -55,8 +57,8 @@ struct DPoPClientTests {
         let first = try DPoPSession(), second = try DPoPSession()
 
         #expect(first.keyThumbprint != second.keyThumbprint)
-        let proof = try first.proof(method: "GET", url: endpoint)
-        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint)
+        let proof = try first.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing)
+        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint, now: TestInstant.signing)
         #expect(verified.thumbprint != second.keyThumbprint)
     }
 
@@ -67,9 +69,11 @@ struct DPoPClientTests {
         let endpoint = try url("https://api.example.com/resource")
 
         let a = try DPoPProof.verify(
-            try session.proof(method: "GET", url: endpoint), method: "GET", url: endpoint)
+            try session.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing), method: "GET", url: endpoint,
+            now: TestInstant.signing)
         let b = try DPoPProof.verify(
-            try session.proof(method: "GET", url: endpoint), method: "GET", url: endpoint)
+            try session.proof(method: "GET", url: endpoint, issuedAt: TestInstant.signing), method: "GET", url: endpoint,
+            now: TestInstant.signing)
 
         #expect(a.identifier != b.identifier,
                 "a reused proof is refused by any server enforcing replay protection")
@@ -86,13 +90,14 @@ struct DPoPClientTests {
         let endpoint = try url("https://api.example.com/resource")
 
         let headers = try session.authorizationHeaders(
-            accessToken: "bound-token", method: "GET", url: endpoint)
+            accessToken: "bound-token", method: "GET", url: endpoint,
+            issuedAt: TestInstant.signing)
 
         #expect(headers["Authorization"] == "DPoP bound-token")
         // Verified rather than merely present. A header that exists and does not verify is the
         // failure worth catching, and asserting non-nil would pass for one.
         let proof = try #require(headers["DPoP"])
-        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint)
+        let verified = try DPoPProof.verify(proof, method: "GET", url: endpoint, now: TestInstant.signing)
         #expect(verified.thumbprint == session.keyThumbprint)
     }
 }

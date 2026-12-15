@@ -157,12 +157,38 @@ struct ServedCapabilitiesTests {
 @Suite("Served capabilities — deployment facts and library facts")
 struct MetadataFieldOwnershipTests {
 
-    private func makeServer(_ served: ServedCapabilities) async throws -> OAuthServer {
+    private func makeServer(
+        _ served: ServedCapabilities, at instant: Date = TestInstant.signing
+    ) async throws -> OAuthServer {
         let storage = try OAuthStorage(path: ":memory:")
         return OAuthServer(
             storage: storage, issuer: "https://mcp.example.com",
             scopesSupported: ["read"], served: served, resourceIdentity: .colocated,
-            resourcePolicy: ResourceIndicatorPolicy(known: [], allowsUnspecified: true))
+            resourcePolicy: ResourceIndicatorPolicy(known: [], allowsUnspecified: true),
+            now: { instant })
+    }
+
+    /// The algorithms are judged at the server's clock, the one it stamps and verifies by.
+    ///
+    /// Before this, the metadata asked the wall clock while the proofs it advertised for were
+    /// verified at the injected one, so a server on a clock past the ES384 date still told
+    /// clients to sign with an algorithm it would refuse, and a test could not say otherwise.
+    @Test("The advertised algorithms follow the server's clock, not the machine's")
+    func dpopAlgorithmsFollowTheServersClock() async throws {
+        let served = try ServedCapabilities(
+            grantTypes: [.authorizationCode, .refreshToken],
+            clientAuthenticationMethods: [.clientSecretBasic],
+            honoursDPoPProofs: true)
+        let afterES384 = CompactJWS.es384RemovalDate.addingTimeInterval(86_400)
+
+        let before = try #require(try await makeServer(served, at: TestInstant.signing)
+            .getMetadata().dpopSigningAlgValuesSupported)
+        let after = try #require(try await makeServer(served, at: afterES384)
+            .getMetadata().dpopSigningAlgValuesSupported)
+
+        #expect(before.contains("ES384"))
+        #expect(!after.contains("ES384"), "a server whose clock is past the ES384 date must not advertise it")
+        #expect(after == CompactJWS.verifiableAlgorithms(now: afterES384))
     }
 
     /// A deployment that does not handle the DPoP scheme does not advertise DPoP.
@@ -195,7 +221,7 @@ struct MetadataFieldOwnershipTests {
         let metadata = try await makeServer(served).getMetadata()
 
         let advertised = try #require(metadata.dpopSigningAlgValuesSupported)
-        #expect(advertised == CompactJWS.verifiableAlgorithms())
+        #expect(advertised == CompactJWS.verifiableAlgorithms(now: TestInstant.signing))
         // ES384 until its removal date, wherever this runs; ML-DSA-87 exactly where it verifies.
         #expect(advertised.contains("ES384"))
         #expect(advertised.contains("ML-DSA-87") == !StandardFormatMLDSAVerifier.verifiableAlgorithms.isEmpty)
