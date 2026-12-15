@@ -49,6 +49,12 @@ public enum OAuthIdentityRefusal: Sendable, Equatable {
     case issuerMismatch
     /// The token was not issued for this resource, under the store's ``AudienceRequirement``.
     case audienceMismatch
+    /// The answer says the token is DPoP-bound (`cnf`, or `token_type` `DPoP`). This store has no
+    /// request to check a proof against, so it cannot honour the binding, and honouring the token
+    /// without it would turn a sender-constrained token back into a bearer token — the downgrade
+    /// RFC 9449 section 7.2 forbids. A bound token is checked where the request is, with
+    /// `OAuthHTTPHandler.validateAuthorizedRequest`.
+    case dpopBound
 }
 
 /// Resolves an OAuth access token to a SwiftIdentity subject, by asking the authorization server.
@@ -195,6 +201,10 @@ public struct OAuthIdentityStore: CredentialStore {
         }
 
         guard answer.active else { return refused(.inactive) }
+        // Fail closed. After `active`, so that a dead token still reveals nothing about itself.
+        guard answer.confirmation == nil, answer.tokenType?.lowercased() != "dpop" else {
+            return refused(.dpopBound)
+        }
         if let asserted = answer.issuer, asserted != issuer {
             return refused(.issuerMismatch)
         }

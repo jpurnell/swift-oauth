@@ -20,7 +20,12 @@ import os
 /// This is a stateless handler that delegates to OAuthServer for business logic.
 public struct OAuthHTTPHandler: Sendable {
 
-    private let server: OAuthServer
+    // Not `private`: the DPoP resource entry point is an extension in `DPoPResourceAccess.swift`.
+    let server: OAuthServer
+
+    /// Where a protected resource's DPoP nonces come from, or `nil` for none — RFC 9449 section 9.
+    /// Used only by ``validateAuthorizedRequest(authorization:dpopHeaders:method:url:acceptingAudiences:)``.
+    let resourceNonces: (any DPoPNonceProvider)?
 
     // `os.Logger` is Apple-only, and this was an unguarded stored property of that type — so
     // the import was conditional and the use was not, and this file did not compile on Linux
@@ -31,9 +36,15 @@ public struct OAuthHTTPHandler: Sendable {
 
     /// Creates a new OAuth HTTP handler
     ///
-    /// - Parameter server: The OAuth server to delegate to
-    public init(server: OAuthServer) {
+    /// - Parameters:
+    ///   - server: The OAuth server to delegate to.
+    ///   - resourceNonces: Where nonces for DPoP proofs *at a protected resource* come from, or
+    ///     `nil` (the default) for no nonce challenge there — RFC 9449 section 9. Use context
+    ///     `"rs"`, so a nonce made for the token endpoint is refused here. The token endpoint's
+    ///     nonces are the server's ``DPoPPolicy``, not this.
+    public init(server: OAuthServer, resourceNonces: (any DPoPNonceProvider)? = nil) {
         self.server = server
+        self.resourceNonces = resourceNonces
         #if canImport(os)
         self.logger = Logger(subsystem: "com.swiftoauth.provider", category: "OAuthHTTPHandler")
         #endif
@@ -802,42 +813,13 @@ public struct OAuthHTTPHandler: Sendable {
             // Every consumer with a `Bearer` path would otherwise have to know that bound
             // tokens exist and write this check themselves, and the consumer who has not read
             // the DPoP notes is exactly the one it protects.
-            if case .valid(let validated) = result {
-                if validated.keyThumbprint != nil {
-                    return .invalid(
-                        reason: "This token is bound to a key and must be presented with the "
-                            + "DPoP scheme, with a proof — not as a bearer token.")
-                }
-                // The audience is a claim about where this token may be spent, and until
-                // something refuses a token spent elsewhere it is decoration. Compared against
-                // what this deployment *advertises* rather than against the issuer: those are
-                // the same string only for a colocated deployment, and assuming they are equal
-                // is the defect `ResourceIdentity` exists to prevent — it would refuse a
-                // correct token at any resource server whose authorization server is elsewhere.
-                if case .ownResource = acceptingAudiences,
-                   let audience = validated.audience {
-                    let ours = await server.getProtectedResourceMetadata().resource
-                    // The same resource by RFC 3986 §6.2, not the same string: a client that
-                    // parses `https://host:9080` and sends back `https://host:9080/` named this
-                    // resource, and the policy that issued the token already said so.
-                    let sameResource = URL(string: ours).map {
-                        ResourceIndicatorPolicy.isSameResource(audience, $0)
-                    } ?? (audience.absoluteString == ours)
-                    if !sameResource {
-                        return .invalid(
-                            reason: "This token was issued for \(audience.absoluteString) and "
-                                + "this resource is \(ours). Obtain a token naming this "
-                                + "resource in the `resource` parameter (RFC 8707).")
-                    }
-                }
-                if validated.certificateThumbprint != nil {
-                    // RFC 8705 §3: the same failure with a different key. Accepting it here
-                    // accepts it without the certificate being checked, and the binding is
-                    // gone with nothing to show for it.
-                    return .invalid(
-                        reason: "This token is bound to a client certificate and is only valid "
-                            + "on a mutually-authenticated connection presenting it.")
-                }
+            //
+            // The key, audience and certificate refusals are one helper that the `DPoP`-scheme
+            // entry point also calls, so the two cannot drift apart.
+            if case .valid(let validated) = result,
+               let reason = await Self.bindingRefusal(
+                   for: validated, accepting: acceptingAudiences, server: server, checkingKey: true) {
+                return .invalid(reason: reason)
             }
             return result
         } catch OAuthError.temporarilyUnavailable {

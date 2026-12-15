@@ -891,7 +891,12 @@ public actor OAuthServer {
             // One source for both documents. A client may read either, and two literals would
             // drift into disagreeing about one deployment.
             scopesSupported: scopesSupported,
-            bearerMethodsSupported: ["header"]
+            bearerMethodsSupported: ["header"],
+            // As the authorization server's own metadata: advertised by a deployment that checks
+            // proofs, with the algorithms this build verifies.
+            dpopSigningAlgValuesSupported: (served.honoursDPoPProofs || dpop.mode != .off)
+                ? CompactJWS.verifiableAlgorithms() : nil,
+            dpopBoundAccessTokensRequired: dpop.mode == .required ? true : nil
         )
     }
 
@@ -2276,12 +2281,33 @@ public struct ProtectedResourceMetadata: Codable, Sendable {
     public let scopesSupported: [String]?
     /// Supported bearer token methods
     public let bearerMethodsSupported: [String]
+    /// The DPoP proof algorithms this resource verifies — RFC 9728 section 2, from RFC 9449.
+    /// `nil` unless the server's ``DPoPPolicy`` is on (or the deployment says it handles proofs).
+    public let dpopSigningAlgValuesSupported: [String]?
+    /// Whether every request to this resource must carry a DPoP-bound token — RFC 9728 section 2.
+    /// Present, and `true`, only when the server's ``DPoPPolicy`` mode is ``DPoPPolicy/Mode/required``.
+    public let dpopBoundAccessTokensRequired: Bool?
+
+    init(
+        resource: String, authorizationServers: [String], scopesSupported: [String]?,
+        bearerMethodsSupported: [String], dpopSigningAlgValuesSupported: [String]? = nil,
+        dpopBoundAccessTokensRequired: Bool? = nil
+    ) {
+        self.resource = resource
+        self.authorizationServers = authorizationServers
+        self.scopesSupported = scopesSupported
+        self.bearerMethodsSupported = bearerMethodsSupported
+        self.dpopSigningAlgValuesSupported = dpopSigningAlgValuesSupported
+        self.dpopBoundAccessTokensRequired = dpopBoundAccessTokensRequired
+    }
 
     private enum CodingKeys: String, CodingKey {
         case resource
         case authorizationServers = "authorization_servers"
         case scopesSupported = "scopes_supported"
         case bearerMethodsSupported = "bearer_methods_supported"
+        case dpopSigningAlgValuesSupported = "dpop_signing_alg_values_supported"
+        case dpopBoundAccessTokensRequired = "dpop_bound_access_tokens_required"
     }
 }
 

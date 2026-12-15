@@ -135,10 +135,21 @@ struct OAuthIdentityStoreTests {
         ("for no resource", .active(sub: "sub-ada", audience: nil), .unknown, .audienceMismatch),
         ("from another issuer", .active(sub: "sub-ada", issuer: "https://other.example.com/"),
          .unknown, .issuerMismatch),
+        // A DPoP-bound token has no proof to check here, so it must not resolve as a bearer token.
+        ("bound by cnf.jkt", .body(boundBody(extra: #""cnf":{"jkt":"0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}"#)),
+         .unknown, .dpopBound),
+        ("typed DPoP", .body(boundBody(extra: #""token_type":"DPoP""#)), .unknown, .dpopBound),
         ("an unreachable server", .status(503), .unknown, .introspectionFailed),
         ("an unreadable answer", .body("not json"), .unknown, .introspectionFailed),
         ("a transport that throws", .throwing, .unknown, .introspectionFailed)
     ]
+
+    /// An active, otherwise acceptable answer, with one more member.
+    static func boundBody(extra: String) -> String {
+        """
+        {"active":true,"sub":"sub-ada","aud":"\(resource)","iss":"\(issuer)","exp":1419356600,\(extra)}
+        """
+    }
 
     @Test("A token that must not resolve is refused, and only the service learns why",
           arguments: refusals)
