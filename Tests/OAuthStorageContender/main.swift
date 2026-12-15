@@ -27,7 +27,10 @@ func exists(_ file: String) -> Bool { FileManager.default.fileExists(atPath: fil
 func contend() async -> (line: String, failed: Int) {
     do {
         let storage = try OAuthStorage(path: path)
-        FileManager.default.createFile(atPath: "\(goFile).\(tag).ready", contents: Data())
+        // A ready marker that cannot be written would leave the parent waiting out its bound, so refuse.
+        guard FileManager.default.createFile(atPath: "\(goFile).\(tag).ready", contents: Data()) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         // A bounded wait, so a parent that died does not leave this process spinning.
         var polls = 0
         while !exists(goFile) && polls < 6_000 {

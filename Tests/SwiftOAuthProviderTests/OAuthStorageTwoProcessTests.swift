@@ -88,7 +88,8 @@ struct OAuthStorageTwoProcessTests {
 
         // Take the lock, release the children onto it, and hold it.
         try rival.run("BEGIN EXCLUSIVE")
-        FileManager.default.createFile(atPath: go, contents: Data())
+        let released = FileManager.default.createFile(atPath: go, contents: Data())
+        #expect(released, "the go file must exist for the contenders to start")
         try await Task.sleep(nanoseconds: UInt64(Self.lockHeldSeconds * 1_000_000_000))
         try rival.run("COMMIT")
 
