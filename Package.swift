@@ -32,11 +32,11 @@ let sqlite: Target = .systemLibrary(name: "CSQLite")
 // links client code.
 let package = Package(
     name: "SwiftOAuth",
-    // The client half is Foundation and Crypto only, so it runs anywhere Swift
-    // does — including in an iOS app consuming a third-party API. The provider
-    // half needs a server and SQLite, and is not expected to be built for iOS,
-    // but nothing in the manifest needs to say so: a target is only compiled
-    // when something depends on it.
+    // Stated platforms: macOS 14, iOS 17 and Linux. tvOS, watchOS and visionOS are not claimed.
+    // The client half links SwiftSigning and swift-crypto, so "runs anywhere Swift does" was not
+    // true after it took SwiftSigning, and has not been checked since. The provider half needs a
+    // server and SQLite and is not expected to be built for iOS, but nothing in the manifest needs
+    // to say so: a target is only compiled when something depends on it.
     platforms: [
         .macOS(.v14),
         .iOS(.v17)
@@ -55,13 +55,7 @@ let package = Package(
         // regardless, so the download is taken either way. What a separate product avoids is
         // *linking* NIO into a binary that never uses it, and compiling it as part of every
         // build of the other targets.
-        .library(name: "SwiftOAuthMTLS", targets: ["SwiftOAuthMTLS"]),
-        // The bridge to SwiftIdentity: an introspected access token becomes an
-        // `ExternalAssertion` that SwiftIdentity resolves to a local subject. Its own product,
-        // as SwiftWebAuthn's `SwiftWebAuthnIdentity` is, so a consumer that only wants OAuth
-        // links no identity code — and, as with mTLS, the dependency is still *resolved* for
-        // every consumer of this package.
-        .library(name: "SwiftOAuthIdentity", targets: ["SwiftOAuthIdentity"])
+        .library(name: "SwiftOAuthMTLS", targets: ["SwiftOAuthMTLS"])
     ],
     dependencies: [
         // 5.2.0, because SwiftSigning needs it: the first release with ML-DSA in `Crypto`.
@@ -96,14 +90,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.25.0"),
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-asn1.git", from: "1.0.0"),
-        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.3.0"),
-        // For `SwiftOAuthIdentity` only. SwiftPM resolves every package-level dependency for
-        // every consumer, so this is downloaded — with its own dependencies — by an application
-        // that links only the client or the provider. It is compiled and linked only into a
-        // binary that uses the bridge. Accepted in SwiftCLIKit's sign-in design (§9) as the cost
-        // of keeping the bridge a product of this package rather than a package of its own.
-        // A version, not a branch: a branch gives a consumer no way to say what it built against.
-        .package(url: "https://github.com/jpurnell/swift-identity.git", from: "1.0.0")
+        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.3.0")
     ],
     targets: [
         // Models, errors, grant types, PKCE. No behaviour beyond value types and
@@ -129,17 +116,6 @@ let package = Package(
                 "SwiftOAuthCore",
                 "SwiftOAuthClient",
                 .product(name: "AsyncHTTPClient", package: "async-http-client")
-            ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        // Introspection in, a SwiftIdentity subject out. Depends on the client half, which does
-        // the introspecting, and on nothing of the provider's.
-        .target(
-            name: "SwiftOAuthIdentity",
-            dependencies: [
-                "SwiftOAuthCore",
-                "SwiftOAuthClient",
-                .product(name: "SwiftIdentity", package: "swift-identity")
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
@@ -234,28 +210,13 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // The two halves against each other. Neither depends on the other in production —
-        // that is the architecture — so nothing else checks they agree on the wire. The
-        // identity bridge is here too, because the question "can the provider be an identity
-        // source" is one only the provider, the client's introspector and the bridge together
-        // can answer.
+        // that is the architecture — so nothing else checks they agree on the wire. (The
+        // question "can the provider be an identity source" moved with the bridge, to
+        // swift-oauth-identity.)
         .testTarget(
             name: "SwiftOAuthConformanceTests",
             dependencies: [
-                "SwiftOAuthCore", "SwiftOAuthClient", "SwiftOAuthProvider", "SwiftOAuthIdentity",
-                .product(name: "SwiftIdentity", package: "swift-identity"),
-                .product(name: "SwiftIdentityConformance", package: "swift-identity")
-            ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
-        // SwiftIdentity's own conformance suite, run against the bridge unchanged: the bar every
-        // `CredentialStore` is held to, shipped as a library so a store written elsewhere runs
-        // the same one.
-        .testTarget(
-            name: "SwiftOAuthIdentityTests",
-            dependencies: [
-                "SwiftOAuthIdentity",
-                .product(name: "SwiftIdentity", package: "swift-identity"),
-                .product(name: "SwiftIdentityConformance", package: "swift-identity")
+                "SwiftOAuthCore", "SwiftOAuthClient", "SwiftOAuthProvider"
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
