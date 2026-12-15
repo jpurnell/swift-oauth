@@ -144,10 +144,10 @@ any other.
 ### Verified
 
 macOS, Swift 6.4.3: 1027 tests (five Swift Testing runs: 601, 8, 190, 46, 182), quality gate with no
-errors and no warnings. Linux x86_64, Swift 6.4.3, at commit 008ead9 (before the pruning audit):
-1017 tests pass, 6 skipped (three ML-DSA verification, three https loopback). The https loopback paths
-are not exercised on Linux, and ML-DSA proofs cannot be verified there. The commits after 008ead9 have
-not been run on Linux.
+errors and no warnings. Linux x86_64, Swift 6.4.3, at commit 320bd90 (this release candidate's tree apart from
+these words): no compiler warnings, 1021 tests pass, 6 skipped (three ML-DSA verification, three https
+loopback). The https loopback paths are not exercised on Linux, and ML-DSA proofs cannot be verified
+there.
 
 ### The changes, by area
 
