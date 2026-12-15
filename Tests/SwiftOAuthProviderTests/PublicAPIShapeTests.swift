@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import SwiftSigning
+import SwiftSigningCrypto
 import SwiftOAuthCore
 import SwiftOAuthProvider
 
@@ -19,9 +20,13 @@ struct PublicAPIShapeTests {
     /// `acceptingEarlierTokens` was deleted at 1.0.0. Strictness (a `kid`, the registered `typ`) is the
     /// only behaviour, so the function takes the token, who it is for, and the keys and the time.
     @Test("RequestObject.verify has no acceptingEarlierTokens parameter")
-    func requestObjectVerifyShape() {
+    func requestObjectVerifyShape() throws {
         let verify: (String, String, String, KeyRing, Date) throws -> RequestObject = RequestObject.verify
-        _ = verify
+        let keys = try KeyRing([ECDSAP384Signer.generate().publicKey])
+        // Not a token at all: refused, and refused the same way whatever the caller would have wished.
+        #expect(throws: (any Error).self) {
+            _ = try verify("not.a.token", "client", "https://as.example", keys, Date())
+        }
     }
 
     @Test("The type a request object must carry is the registered one")
