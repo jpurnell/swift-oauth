@@ -96,6 +96,7 @@ public struct DeviceAuthorizationClient: Sendable {
     private let configuration: ProviderConfiguration
     private let credentials: ClientCredentials
     private let transport: any DeviceAuthorizationTransport
+    private let dpop: DPoPSession?
 
     /// Creates a client for one provider's device grant.
     ///
@@ -108,13 +109,18 @@ public struct DeviceAuthorizationClient: Sendable {
     ///   - credentials: The client's identifier, and its secret if it is confidential. A
     ///     public client passes an empty secret and a configuration whose method is `.none`.
     ///   - transport: How the requests reach the network. Injectable so tests never touch it.
+    ///   - dpop: A DPoP key to bind the tokens to — RFC 9449. With one, each poll of the token
+    ///     endpoint carries a proof (and a `use_dpop_nonce` answer is retried once), so the
+    ///     tokens that come back are bound to it. `nil` (the default) sends none.
     /// - Throws: ``DeviceGrantConfigurationError`` if there is no device authorization endpoint
     ///   or either endpoint is not HTTPS.
     public init(
         configuration: ProviderConfiguration,
         credentials: ClientCredentials,
-        transport: any DeviceAuthorizationTransport = URLSessionTokenTransport()
+        transport: any DeviceAuthorizationTransport = URLSessionTokenTransport(),
+        dpop: DPoPSession? = nil
     ) throws {
+        self.dpop = dpop
         guard let deviceAuthorizationEndpoint = configuration.deviceAuthorizationEndpoint else {
             throw DeviceGrantConfigurationError.noDeviceAuthorizationEndpoint(
                 provider: configuration.identifier)
@@ -184,11 +190,10 @@ public struct DeviceAuthorizationClient: Sendable {
         if let resource = configuration.resourceParameter {
             parameters["resource"] = resource
         }
-        return try await transport.exchange(
-            endpoint: tokenEndpoint,
-            parameters: parameters,
-            credentials: credentials,
-            method: configuration.authenticationMethod)
+        return try await DPoPTokenRequest.send(
+            transport: transport, dpop: dpop, requireBinding: false,
+            endpoint: tokenEndpoint, parameters: parameters,
+            credentials: credentials, method: configuration.authenticationMethod)
     }
 
     /// Polls until the user answers, the code dies, or its lifetime passes — RFC 8628 §3.5.

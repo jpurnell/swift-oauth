@@ -20,20 +20,31 @@ import os
 /// This is a stateless handler that delegates to OAuthServer for business logic.
 public struct OAuthHTTPHandler: Sendable {
 
-    private let server: OAuthServer
+    // Not `private`: the DPoP resource entry point is an extension in `DPoPResourceAccess.swift`.
+    let server: OAuthServer
+
+    /// Where a protected resource's DPoP nonces come from, or `nil` for none — RFC 9449 section 9.
+    /// Used only by ``validateAuthorizedRequest(authorization:dpopHeaders:method:url:acceptingAudiences:)``.
+    let resourceNonces: (any DPoPNonceProvider)?
 
     // `os.Logger` is Apple-only, and this was an unguarded stored property of that type — so
     // the import was conditional and the use was not, and this file did not compile on Linux
     // at all. Matches the pattern in `EncryptedFileClientStorage`.
     #if canImport(os)
-    private let logger: Logger
+    let logger: Logger
     #endif
 
     /// Creates a new OAuth HTTP handler
     ///
-    /// - Parameter server: The OAuth server to delegate to
-    public init(server: OAuthServer) {
+    /// - Parameters:
+    ///   - server: The OAuth server to delegate to.
+    ///   - resourceNonces: Where nonces for DPoP proofs *at a protected resource* come from, or
+    ///     `nil` (the default) for no nonce challenge there — RFC 9449 section 9. Use context
+    ///     `"rs"`, so a nonce made for the token endpoint is refused here. The token endpoint's
+    ///     nonces are the server's ``DPoPPolicy``, not this.
+    public init(server: OAuthServer, resourceNonces: (any DPoPNonceProvider)? = nil) {
         self.server = server
+        self.resourceNonces = resourceNonces
         #if canImport(os)
         self.logger = Logger(subsystem: "com.swiftoauth.provider", category: "OAuthHTTPHandler")
         #endif
@@ -414,6 +425,31 @@ public struct OAuthHTTPHandler: Sendable {
     ///   - authHeader: Optional Authorization header for client auth
     /// - Returns: JSON-encoded TokenResponse or error
     public func handleTokenRequest(body: String, authHeader: String?) async -> OAuthHTTPResponse {
+        await handleTokenRequest(body: body, authHeader: authHeader, dpopHeaders: [])
+    }
+
+    /// Handles POST /token, with the `DPoP` headers the request carried — RFC 9449.
+    ///
+    /// The order is fixed, and each step refuses before the next runs, with nothing recorded until
+    /// all have passed: the form is read, the client authenticates (before any proof work, so an
+    /// unauthenticated request costs no signature check and records no identifier), then — only
+    /// when the server's ``DPoPPolicy`` is not ``DPoPPolicy/off`` — more than one header is
+    /// refused, the proof is verified against `POST` and the advertised token endpoint, the nonce
+    /// is checked when the policy has a provider, and last the proof's identifier is recorded.
+    /// The grant then binds to the proof's key. Under ``DPoPPolicy/off`` the headers are not read.
+    ///
+    /// - Parameters:
+    ///   - body: URL-encoded form body.
+    ///   - authHeader: Optional Authorization header for client auth.
+    ///   - dpopHeaders: Every `DPoP` header value on the request, as an array so that two are
+    ///     refused (RFC 9449 section 4.3). Empty for a request with none.
+    /// - Returns: JSON-encoded TokenResponse or error. `400 invalid_dpop_proof` for a bad,
+    ///   repeated or replayed proof; `400 use_dpop_nonce` with a `DPoP-Nonce` header when a nonce is
+    ///   required; `400 invalid_request` when a proof is required and absent; `503` when the
+    ///   replay table is full. A success carries `DPoP-Nonce` when the policy has a nonce provider.
+    public func handleTokenRequest(
+        body: String, authHeader: String?, dpopHeaders: [String]
+    ) async -> OAuthHTTPResponse {
         // Parse URL-encoded form body
         let params = parseFormBody(body)
 
@@ -438,6 +474,9 @@ public struct OAuthHTTPHandler: Sendable {
                 return errorResponse(.invalidClient(nil))
             }
 
+            // After the client, before the grant: see the order in this method's documentation.
+            let dpopKey = try await server.verifyTokenEndpointProof(dpopHeaders: dpopHeaders)
+
             let request = TokenRequest(
                 grantType: grantType,
                 code: params["code"],
@@ -451,7 +490,8 @@ public struct OAuthHTTPHandler: Sendable {
                 // is the one place that decision belongs.
                 resource: Self.formValues(for: "resource", in: body).compactMap { URL(string: $0) },
                 scope: params["scope"],
-                deviceCode: params["device_code"]
+                deviceCode: params["device_code"],
+                dpopKeyThumbprint: dpopKey
             )
 
             let response = try await server.handleTokenRequest(request)
@@ -460,15 +500,26 @@ public struct OAuthHTTPHandler: Sendable {
             let responseData = try encoder.encode(response)
             let responseBody = String(data: responseData, encoding: .utf8) ?? "{}"
 
+            var headers = Self.uncached
+            // RFC 9449 section 8.2: a server that uses nonces may hand the next one out on a success.
+            if let nonce = try await server.currentTokenEndpointNonce() { headers["DPoP-Nonce"] = nonce }
             return OAuthHTTPResponse(
                 statusCode: 200,
                 contentType: "application/json",
                 body: responseBody,
-                headers: [
-                    "Cache-Control": "no-store",
-                    "Pragma": "no-cache"
-                ]
+                headers: headers
             )
+        } catch let error as DPoPProofError {
+            #if canImport(os)
+            logger.debug("DPoP proof refused: \(error.errorCode, privacy: .public)")
+            #endif
+            var headers = Self.uncached
+            if let nonce = error.nonce { headers["DPoP-Nonce"] = nonce }
+            return OAuthHTTPResponse(
+                statusCode: 400,
+                contentType: "application/json",
+                body: Self.errorBody(code: error.errorCode, description: error.errorDescription),
+                headers: headers)
         } catch let error as OAuthError {
             #if canImport(os)
             logger.debug("OAuth error: \(error.code, privacy: .public)")
@@ -771,42 +822,13 @@ public struct OAuthHTTPHandler: Sendable {
             // Every consumer with a `Bearer` path would otherwise have to know that bound
             // tokens exist and write this check themselves, and the consumer who has not read
             // the DPoP notes is exactly the one it protects.
-            if case .valid(let validated) = result {
-                if validated.keyThumbprint != nil {
-                    return .invalid(
-                        reason: "This token is bound to a key and must be presented with the "
-                            + "DPoP scheme, with a proof — not as a bearer token.")
-                }
-                // The audience is a claim about where this token may be spent, and until
-                // something refuses a token spent elsewhere it is decoration. Compared against
-                // what this deployment *advertises* rather than against the issuer: those are
-                // the same string only for a colocated deployment, and assuming they are equal
-                // is the defect `ResourceIdentity` exists to prevent — it would refuse a
-                // correct token at any resource server whose authorization server is elsewhere.
-                if case .ownResource = acceptingAudiences,
-                   let audience = validated.audience {
-                    let ours = await server.getProtectedResourceMetadata().resource
-                    // The same resource by RFC 3986 §6.2, not the same string: a client that
-                    // parses `https://host:9080` and sends back `https://host:9080/` named this
-                    // resource, and the policy that issued the token already said so.
-                    let sameResource = URL(string: ours).map {
-                        ResourceIndicatorPolicy.isSameResource(audience, $0)
-                    } ?? (audience.absoluteString == ours)
-                    if !sameResource {
-                        return .invalid(
-                            reason: "This token was issued for \(audience.absoluteString) and "
-                                + "this resource is \(ours). Obtain a token naming this "
-                                + "resource in the `resource` parameter (RFC 8707).")
-                    }
-                }
-                if validated.certificateThumbprint != nil {
-                    // RFC 8705 §3: the same failure with a different key. Accepting it here
-                    // accepts it without the certificate being checked, and the binding is
-                    // gone with nothing to show for it.
-                    return .invalid(
-                        reason: "This token is bound to a client certificate and is only valid "
-                            + "on a mutually-authenticated connection presenting it.")
-                }
+            //
+            // The key, audience and certificate refusals are one helper that the `DPoP`-scheme
+            // entry point also calls, so the two cannot drift apart.
+            if case .valid(let validated) = result,
+               let reason = await Self.bindingRefusal(
+                   for: validated, accepting: acceptingAudiences, server: server, checkingKey: true) {
+                return .invalid(reason: reason)
             }
             return result
         } catch OAuthError.temporarilyUnavailable {

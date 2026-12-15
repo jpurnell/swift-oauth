@@ -1,6 +1,7 @@
 public import Foundation
 public import SwiftSigning
 public import SwiftSigningCrypto
+import Crypto
 
 /// A demonstration that the sender holds a key — RFC 9449.
 ///
@@ -47,6 +48,12 @@ public enum DPoPProof {
         /// server compares the token's binding against this; if they differ, the token is being
         /// presented by someone who does not hold its key.
         public let thumbprint: String
+        /// The proof's `ath` claim, if it carried one: the hash of the access token it was made
+        /// for (RFC 9449 section 4.2). `verify` has already compared it when given a token.
+        public let accessTokenHash: String?
+        /// The proof's `nonce` claim, if it carried one (RFC 9449 section 8). Whether a server
+        /// accepts it is the server's to decide; see ``DPoPNonceProvider``.
+        public let nonce: String?
     }
 
     /// What can be wrong with a proof.
@@ -65,6 +72,29 @@ public enum DPoPProof {
         case uriMismatch(expected: String, found: String?)
         /// `iat` was outside the acceptable window.
         case staleOrFutureDated
+        /// A token was presented with the proof and the proof has no `ath` claim.
+        case accessTokenHashMissing
+        /// The proof's `ath` is not the hash of the token presented with it.
+        case accessTokenHashMismatch
+    }
+
+    /// Longest `jti` accepted, in UTF-8 bytes — RFC 9449 section 11.1 asks a server to bound it.
+    ///
+    /// RFC 9449 wants at least 96 bits of randomness; this package writes 16 random bytes
+    /// (22 characters) and a UUID is 36, so 128 refuses nothing honest and stops one proof
+    /// carrying a 32 KB identifier into a store.
+    public static let maximumIdentifierLength = 128
+
+    /// The `ath` claim for an access token — RFC 9449 section 4.2: the base64url encoding of
+    /// the SHA-256 hash of the ASCII bytes of the token.
+    ///
+    /// SHA-256 whatever the proof's signature algorithm: the RFC fixes it, so any other hash
+    /// would match no other implementation's.
+    ///
+    /// - Parameter accessToken: The access token, exactly as sent.
+    /// - Returns: The base64url-encoded hash, without padding.
+    public static func accessTokenHash(_ accessToken: String) -> String {
+        Base64URL.encode(Data(SHA256.hash(data: Data(accessToken.utf8))))
     }
 
     /// Creates a proof for one request.
@@ -76,17 +106,23 @@ public enum DPoPProof {
     ///     host that has chosen ML-DSA-87.
     ///   - issuedAt: When the proof is made. Injectable so the freshness rule can be tested
     ///     without waiting.
+    ///   - accessToken: The access token the proof accompanies, if any. Adds `ath`
+    ///     (RFC 9449 section 4.2); a proof for a resource request needs it.
+    ///   - nonce: A server-supplied nonce to echo, if the server asked for one (section 8).
     /// - Returns: The compact JWS to send in the `DPoP` header.
     /// - Throws: If the proof could not be signed.
     public static func create(
         method: String,
         url: URL,
         using signer: any JWSSigner,
-        issuedAt: Date = Date()
+        issuedAt: Date = Date(),
+        accessToken: String? = nil,
+        nonce: String? = nil
     ) throws -> String {
         var generator = SystemRandomNumberGenerator() // stochastic:exempt convenience wrapper; injectable overload below
         return try create(
-            method: method, url: url, using: signer, issuedAt: issuedAt, generator: &generator)
+            method: method, url: url, using: signer, issuedAt: issuedAt,
+            accessToken: accessToken, nonce: nonce, generator: &generator)
     }
 
     /// Creates a proof, drawing its identifier from a supplied generator.
@@ -101,6 +137,8 @@ public enum DPoPProof {
     ///   - url: The request URI. Query and fragment are stripped, per §4.2.
     ///   - signer: The key this client holds.
     ///   - issuedAt: When the proof is made.
+    ///   - accessToken: The access token the proof accompanies, if any. Adds `ath`.
+    ///   - nonce: A server-supplied nonce to echo, if any.
     ///   - generator: The source of the proof identifier.
     /// - Returns: The compact JWS to send in the `DPoP` header.
     /// - Throws: If the proof could not be signed.
@@ -109,6 +147,8 @@ public enum DPoPProof {
         url: URL,
         using signer: any JWSSigner,
         issuedAt: Date = Date(),
+        accessToken: String? = nil,
+        nonce: String? = nil,
         generator: inout some RandomNumberGenerator
     ) throws -> String {
         // 16 bytes from the supplied generator — the system CSPRNG, when the caller used the
@@ -120,12 +160,14 @@ public enum DPoPProof {
         let identifier = Base64URL.encode(
             Data((0..<16).map { _ in UInt8.random(in: 0...255, using: &generator) }))
 
-        let claims: [String: Any] = [
+        var claims: [String: Any] = [
             "htm": method.uppercased(),
             "htu": Self.canonicalURI(url),
             "iat": Int(issuedAt.timeIntervalSince1970),
             "jti": identifier
         ]
+        if let accessToken { claims["ath"] = accessTokenHash(accessToken) }
+        if let nonce { claims["nonce"] = nonce }
         let payload = try JSONSerialization.data(withJSONObject: claims, options: [.sortedKeys])
         // The header is SwiftSigning's to write: `alg`, `typ`, then the public key as `jwk`,
         // which is what RFC 9449 §4.2 requires a proof to carry.
@@ -138,6 +180,9 @@ public enum DPoPProof {
     ///   - proof: The `DPoP` header value.
     ///   - method: The method actually being requested.
     ///   - url: The URI actually being requested.
+    ///   - accessToken: The access token presented with this request, if there is one. When
+    ///     given, the proof must carry an `ath` equal to ``accessTokenHash(_:)`` of it
+    ///     (RFC 9449 section 4.3 item 12). At a token endpoint there is no token: pass `nil`.
     ///   - now: The current time, injectable for testing the freshness window.
     /// - Returns: What the proof asserts, once it has verified.
     /// - Throws: ``Failure``, or `SigningError` if the signature is not good, the proof
@@ -147,6 +192,7 @@ public enum DPoPProof {
         _ proof: String,
         method: String,
         url: URL,
+        accessToken: String? = nil,
         now: Date = Date()
     ) throws -> Verified {
         // The verifying key is inside the header, so SwiftSigning reads it from there. A
@@ -177,9 +223,15 @@ public enum DPoPProof {
         }
         guard let claims = parsedClaims as? [String: Any],
               let identifier = claims["jti"] as? String,
+              identifier.utf8.count <= maximumIdentifierLength,
               let issued = claims["iat"] as? TimeInterval else {
             throw Failure.malformedClaims
         }
+        // Present but not a string is malformed, not absent: a `nonce` of 7 must not read as no nonce.
+        if let raw = claims["nonce"], !(raw is String) { throw Failure.malformedClaims }
+        if let raw = claims["ath"], !(raw is String) { throw Failure.malformedClaims }
+        let claimedHash = claims["ath"] as? String
+        let claimedNonce = claims["nonce"] as? String
 
         let claimedMethod = claims["htm"] as? String
         guard claimedMethod == method.uppercased() else {
@@ -197,13 +249,22 @@ public enum DPoPProof {
             throw Failure.staleOrFutureDated
         }
 
+        if let accessToken {
+            guard let claimedHash else { throw Failure.accessTokenHashMissing }
+            guard constantTimeEqual(claimedHash, accessTokenHash(accessToken)) else {
+                throw Failure.accessTokenHashMismatch
+            }
+        }
+
         guard let canonical = URL(string: expectedURI) else { throw Failure.malformedClaims }
         return Verified(
             method: method.uppercased(),
             url: canonical,
             identifier: identifier,
             issuedAt: issuedAt,
-            thumbprint: verified.key.thumbprint(.sha256))
+            thumbprint: verified.key.thumbprint(.sha256),
+            accessTokenHash: claimedHash,
+            nonce: claimedNonce)
     }
 
     /// The `typ` every proof carries and every verification requires — RFC 9449 §4.2.

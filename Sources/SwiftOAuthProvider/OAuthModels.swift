@@ -11,7 +11,7 @@ import SwiftOAuthCore
 /// ## Topics
 ///
 /// ### Creating Clients
-/// - ``init(clientId:clientSecret:clientName:redirectUris:grantTypes:tokenEndpointAuthMethod:registrationDate:applicationType:scopeCeiling:)``
+/// - ``init(clientId:clientSecret:clientName:redirectUris:grantTypes:tokenEndpointAuthMethod:registrationDate:applicationType:scopeCeiling:dpopBoundAccessTokens:)``
 ///
 /// ### Client Properties
 /// - ``clientId``
@@ -79,6 +79,15 @@ public struct RegisteredClient: Codable, Sendable, Equatable {
     /// scope reserved for one service could be obtained by any client a person approves.
     public let scopeCeiling: Set<String>?
 
+    /// Whether this client's access tokens must be DPoP-bound — RFC 9449 section 5.2,
+    /// `dpop_bound_access_tokens`.
+    ///
+    /// When `true` the server refuses this client's token requests that carry no valid proof,
+    /// under any ``DPoPPolicy`` mode except ``DPoPPolicy/Mode/off``. A client that registered
+    /// the flag and was ignored would believe its tokens were sender-constrained when they were
+    /// not. Defaults to `false`, which is also the reading of a record from before the field.
+    public let dpopBoundAccessTokens: Bool
+
     /// Creates a new registered client
     /// - Parameters:
     ///   - clientId: Unique identifier for the client
@@ -92,6 +101,7 @@ public struct RegisteredClient: Codable, Sendable, Equatable {
     ///     ``ApplicationType/web`` per RFC 7591, which is also the correct reading of a record
     ///     written before this field existed.
     ///   - scopeCeiling: The most this client may be granted, or `nil` for no ceiling.
+    ///   - dpopBoundAccessTokens: Whether its tokens must be DPoP-bound. Defaults to `false`.
     public init(
         clientId: String,
         clientSecret: String?,
@@ -101,8 +111,10 @@ public struct RegisteredClient: Codable, Sendable, Equatable {
         tokenEndpointAuthMethod: String,
         registrationDate: Date,
         applicationType: ApplicationType = .web,
-        scopeCeiling: Set<String>? = nil
+        scopeCeiling: Set<String>? = nil,
+        dpopBoundAccessTokens: Bool = false
     ) {
+        self.dpopBoundAccessTokens = dpopBoundAccessTokens
         self.clientId = clientId
         self.clientSecret = clientSecret
         self.clientName = clientName
@@ -126,6 +138,7 @@ public struct RegisteredClient: Codable, Sendable, Equatable {
         case registrationDate = "registration_date"
         case applicationType = "application_type"
         case scopeCeiling = "scope_ceiling"
+        case dpopBoundAccessTokens = "dpop_bound_access_tokens"
     }
 
     /// Decodes a registered client, defaulting `application_type` when it is absent.
@@ -147,6 +160,8 @@ public struct RegisteredClient: Codable, Sendable, Equatable {
         applicationType =
             try container.decodeIfPresent(ApplicationType.self, forKey: .applicationType) ?? .web
         scopeCeiling = try container.decodeIfPresent(Set<String>.self, forKey: .scopeCeiling)
+        dpopBoundAccessTokens =
+            try container.decodeIfPresent(Bool.self, forKey: .dpopBoundAccessTokens) ?? false
     }
 }
 
@@ -227,6 +242,10 @@ public struct ClientRegistrationRequest: Codable, Sendable, Equatable {
     /// exists to prevent unresolved.
     public let applicationType: ApplicationType
 
+    /// Whether the client wants its access tokens DPoP-bound — RFC 9449 section 5.2. Defaults
+    /// to `false`. A client that sets it is refused a token without a proof from then on.
+    public let dpopBoundAccessTokens: Bool
+
     /// Creates a client registration request
     /// - Parameters:
     ///   - clientName: Human-readable name for the client
@@ -236,14 +255,18 @@ public struct ClientRegistrationRequest: Codable, Sendable, Equatable {
     ///   - scope: Requested scope
     ///   - applicationType: Whether the client is a web or native application. Required by MCP
     ///     `2026-07-28`; defaults to ``ApplicationType/web`` per RFC 7591 when omitted.
+    ///   - dpopBoundAccessTokens: Whether the client's tokens must be DPoP-bound. Defaults to
+    ///     `false`.
     public init(
         clientName: String,
         redirectUris: [String],
         grantTypes: [String] = ["authorization_code"],
         tokenEndpointAuthMethod: String = "client_secret_basic",
         scope: String? = nil,
-        applicationType: ApplicationType = .web
+        applicationType: ApplicationType = .web,
+        dpopBoundAccessTokens: Bool = false
     ) {
+        self.dpopBoundAccessTokens = dpopBoundAccessTokens
         self.clientName = clientName
         self.redirectUris = redirectUris
         self.grantTypes = grantTypes
@@ -261,6 +284,7 @@ public struct ClientRegistrationRequest: Codable, Sendable, Equatable {
         case tokenEndpointAuthMethod = "token_endpoint_auth_method"
         case scope
         case applicationType = "application_type"
+        case dpopBoundAccessTokens = "dpop_bound_access_tokens"
     }
 
     /// Decodes a client registration request from the given decoder
@@ -273,6 +297,8 @@ public struct ClientRegistrationRequest: Codable, Sendable, Equatable {
         self.scope = try container.decodeIfPresent(String.self, forKey: .scope)
         self.applicationType =
             try container.decodeIfPresent(ApplicationType.self, forKey: .applicationType) ?? .web
+        self.dpopBoundAccessTokens =
+            try container.decodeIfPresent(Bool.self, forKey: .dpopBoundAccessTokens) ?? false
     }
 }
 

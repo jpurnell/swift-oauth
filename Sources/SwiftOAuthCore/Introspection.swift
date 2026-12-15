@@ -58,6 +58,34 @@ public struct IntrospectionResult: Codable, Sendable, Equatable {
     /// than file the subject under the wrong one.
     public let issuer: String?
 
+    /// What the token is bound to — RFC 7800 `cnf`, which RFC 9449 section 6.2 uses to say a
+    /// token is DPoP-bound.
+    ///
+    /// `nil` for a bearer token. A caller that cannot check a proof — it has no request to
+    /// check one against, as an introspecting resource server may not — must refuse a token
+    /// that has this, or the binding is silently turned back into a bearer token.
+    public let confirmation: Confirmation?
+
+    /// The token's type: `DPoP` for a DPoP-bound token, `nil` when the server did not say.
+    public let tokenType: String?
+
+    /// A confirmation claim — the key a token is bound to.
+    public struct Confirmation: Codable, Sendable, Equatable {
+        /// The RFC 7638 SHA-256 thumbprint of the DPoP public key — `jkt`.
+        public let keyThumbprint: String?
+
+        /// Creates a confirmation claim.
+        ///
+        /// - Parameter keyThumbprint: The `jkt` value.
+        public init(keyThumbprint: String?) {
+            self.keyThumbprint = keyThumbprint
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case keyThumbprint = "jkt"
+        }
+    }
+
     /// The response for a token that is expired, revoked, or was never issued.
     ///
     /// A constant rather than a constructed value, because every inactive response is identical
@@ -77,7 +105,9 @@ public struct IntrospectionResult: Codable, Sendable, Equatable {
         audience: [String]? = nil,
         expiry: Date? = nil,
         issuedAt: Date? = nil,
-        issuer: String? = nil
+        issuer: String? = nil,
+        confirmation: Confirmation? = nil,
+        tokenType: String? = nil
     ) {
         self.active = active
         self.scope = scope
@@ -87,11 +117,14 @@ public struct IntrospectionResult: Codable, Sendable, Equatable {
         self.expiry = expiry
         self.issuedAt = issuedAt
         self.issuer = issuer
+        self.confirmation = confirmation
+        self.tokenType = tokenType
     }
 
     private enum CodingKeys: String, CodingKey {
-        case active, scope, aud, exp, iat, sub, iss
+        case active, scope, aud, exp, iat, sub, iss, cnf
         case clientId = "client_id"
+        case tokenType = "token_type"
     }
 
     /// Decodes a response, tolerating the two shapes `aud` is allowed to take.
@@ -127,6 +160,8 @@ public struct IntrospectionResult: Codable, Sendable, Equatable {
         issuedAt = try container.decodeIfPresent(TimeInterval.self, forKey: .iat)
             .map { Date(timeIntervalSince1970: $0) }
         issuer = try container.decodeIfPresent(String.self, forKey: .iss)
+        confirmation = try container.decodeIfPresent(Confirmation.self, forKey: .cnf)
+        tokenType = try container.decodeIfPresent(String.self, forKey: .tokenType)
     }
 
     /// Encodes a response, omitting every field it does not carry.
@@ -150,5 +185,7 @@ public struct IntrospectionResult: Codable, Sendable, Equatable {
         try container.encodeIfPresent(expiry?.timeIntervalSince1970, forKey: .exp)
         try container.encodeIfPresent(issuedAt?.timeIntervalSince1970, forKey: .iat)
         try container.encodeIfPresent(issuer, forKey: .iss)
+        try container.encodeIfPresent(confirmation, forKey: .cnf)
+        try container.encodeIfPresent(tokenType, forKey: .tokenType)
     }
 }

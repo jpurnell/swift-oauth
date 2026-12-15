@@ -72,6 +72,33 @@ public struct StoredCredential: Sendable, Equatable, Codable {
     /// The scope actually granted, which may be less than was requested.
     public let scope: String?
 
+    /// The `token_type` the provider issued: `Bearer`, or `DPoP` for a token bound to the
+    /// connection's key (RFC 9449). A `DPoP` token is presented with the `DPoP` scheme and a proof,
+    /// see ``OAuthConnection/authorizedHeaders(method:url:)``. A credential stored before this
+    /// field existed reads as `Bearer`, which is what it was.
+    public let tokenType: String
+
+    /// Whether this token is bound to a key, and so is presented with a proof.
+    public var isDPoPBound: Bool { tokenType.caseInsensitiveCompare("DPoP") == .orderedSame }
+
+    private enum CodingKeys: String, CodingKey {
+        case accessToken, refreshToken, accessExpiry, refreshExpiry, previousRefreshToken
+        case rotatedAt, scope, tokenType
+    }
+
+    /// Decodes a credential, reading a missing `tokenType` as `Bearer`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accessToken = try container.decode(String.self, forKey: .accessToken)
+        refreshToken = try container.decode(String.self, forKey: .refreshToken)
+        accessExpiry = try container.decode(Date.self, forKey: .accessExpiry)
+        refreshExpiry = try container.decodeIfPresent(Date.self, forKey: .refreshExpiry)
+        previousRefreshToken = try container.decodeIfPresent(String.self, forKey: .previousRefreshToken)
+        rotatedAt = try container.decode(Date.self, forKey: .rotatedAt)
+        scope = try container.decodeIfPresent(String.self, forKey: .scope)
+        tokenType = try container.decodeIfPresent(String.self, forKey: .tokenType) ?? "Bearer"
+    }
+
     /// Creates a stored credential.
     public init(
         accessToken: String,
@@ -80,8 +107,10 @@ public struct StoredCredential: Sendable, Equatable, Codable {
         refreshExpiry: Date? = nil,
         previousRefreshToken: String? = nil,
         rotatedAt: Date,
-        scope: String? = nil
+        scope: String? = nil,
+        tokenType: String = "Bearer"
     ) {
+        self.tokenType = tokenType
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.accessExpiry = accessExpiry
@@ -114,7 +143,8 @@ public struct StoredCredential: Sendable, Equatable, Codable {
             refreshExpiry: response.refreshExpiry(from: received),
             previousRefreshToken: previous,
             rotatedAt: received,
-            scope: response.scope)
+            scope: response.scope,
+            tokenType: response.tokenType)
     }
 
     /// Whether the access token has expired, allowing for a safety margin.

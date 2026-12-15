@@ -120,6 +120,79 @@ defaulted parameters and fields, and fixes tests.
 - The cryptography inventory: `quality-gate` only advises on it (it "never gates") and reports nothing
   for this package, so none is added.
 
+### Added
+
+- **DPoP (RFC 9449) is finished, and off by default.** An authorization server that issues
+  sender-constrained tokens, a resource entry point that enforces them, a client that obtains and
+  uses them, and metadata that says so. Nothing changes for a deployment that does not ask:
+  `OAuthServer.init(dpop:)` defaults to `DPoPPolicy.off`, under which a `DPoP` header at the token
+  endpoint is ignored and every token is a `Bearer`.
+  - **`DPoPPolicy`** (`.off`, `.optional`, `.required`; an optional `DPoPNonceProvider`; a bounded
+    replay table, `maximumTrackedProofs`, 100,000 by default).
+  - **Token endpoint.** `OAuthHTTPHandler.handleTokenRequest(body:authHeader:dpopHeaders:)`; the
+    two-argument form forwards with no headers. The client authenticates first, then the proof is
+    checked (method, URL, freshness, algorithm, nonce) and its identifier is recorded last. The
+    authorization-code, refresh, `client_credentials` and device grants bind the access token to the
+    proof's key and answer `token_type: DPoP`. A public client's refresh token is bound too and is
+    checked before it is spent, so presenting a stolen one without the key cannot burn it or end its
+    grant. A confidential client's refresh token is not bound. A client registered with
+    `dpop_bound_access_tokens` is refused a token without a proof under any mode but `.off`.
+    Token exchange (RFC 8693) still issues `Bearer` and still refuses a bound subject token.
+  - **Resource entry point.** `OAuthHTTPHandler.validateAuthorizedRequest(authorization:dpopHeaders:method:url:acceptingAudiences:)`
+    returns a `ResourceAccessDecision` with a `ResourceRefusal` (status, one `WWW-Authenticate`
+    challenge per scheme with `algs`, and the `DPoP-Nonce` to send). It checks `ath`, the key
+    binding in constant time, an optional resource nonce (`OAuthHTTPHandler.init(server:resourceNonces:)`),
+    the audience and certificate-binding refusals of the `Bearer` path (now one shared helper), and
+    records the proof's identifier last. `validateBearerToken` still refuses a bound token.
+  - **Nonces.** `DPoPNonceProvider` and the stateless `HMACDPoPNonceProvider` (nothing stored per
+    nonce). `DPoPProofError.useNonce(_:)`, wire code `use_dpop_nonce`, with a `DPoP-Nonce` header.
+  - **Proofs.** `DPoPProof.accessTokenHash(_:)`, `create(accessToken:nonce:)`,
+    `verify(accessToken:)`, `Verified.accessTokenHash` and `.nonce`, and a `jti` limit
+    (`DPoPProof.maximumIdentifierLength`, 128 bytes). The replay table stores a SHA-256 digest of
+    the `jti`, never the text the sender chose.
+  - **Introspection** reports `cnf.jkt` and `token_type: DPoP` for a bound token
+    (`IntrospectionResult.confirmation`, `.tokenType`). `SwiftOAuthIdentity` refuses such an answer
+    (`OAuthIdentityRefusal.dpopBound`): it has no request to check a proof against, and honouring
+    the token without one would turn it back into a bearer token.
+  - **Metadata.** `dpop_signing_alg_values_supported` is advertised by the authorization server and
+    the RFC 9728 document when DPoP is on; `dpop_bound_access_tokens_required` when it is required.
+    Registration reads and echoes `dpop_bound_access_tokens` (`RegisteredClient`,
+    `ClientRegistrationRequest`, `ClientRegistrationResponse`).
+  - **Client.** `DPoPSession(signer:nonces:)`, `DPoPNonceCache`, `proof(method:url:accessToken:)`,
+    `recordNonce`. `OAuthConnection(dpop:requireBinding:)` and `DeviceAuthorizationClient(dpop:)` send
+    a proof on every token and refresh request, retry a `use_dpop_nonce` answer once, and remember
+    nonces. `OAuthConnection.authorizedHeaders(method:url:)` presents the stored token in the scheme it
+    was issued for. `StoredCredential.tokenType` (a credential stored before it existed reads as
+    `Bearer`). `TokenTransport` gains `exchange(...dpopProof:)` returning `TokenEndpointAnswer`; its
+    default refuses to send a proof it cannot carry, and `URLSessionTokenTransport` implements it.
+  - **Storage.** Schema 13 (additive): `refresh_tokens.key_thumbprint`,
+    `clients.dpop_bound_access_tokens`. `OAuthProviderStorage` gains
+    `saveRefreshToken(...keyThumbprint:)`, `supportsDPoPBinding` and
+    `claimProofIdentifier(_:expiresAt:maximumTracked:)`, each with a default. **The default save throws
+    when given a binding; it does not drop it.** A store that cannot record one is refused with
+    `server_error` before anything is stored. `RefreshTokenInfo.keyThumbprint` is new. The conformance
+    suite gains `dpopBinding` and `proofTableIsBounded`.
+
+- **Not supported: the `dpop_jkt` authorization request parameter (RFC 9449 section 10)**, which is
+  optional in the RFC. A client that sends it is not refused and is not bound to by it; it binds at the
+  token endpoint as any other. Stated here so the gap is a decision on the record and not a surprise.
+
+### Changed
+
+- **Breaking, before the freeze.** `DPoPProofError` has a new case, `useNonce(_:)`; `DPoPProof.Failure`
+  has two, `accessTokenHashMissing` and `accessTokenHashMismatch`; `OAuthIdentityRefusal` has one,
+  `dpopBound`; `ConnectionError` has two, `tokenNotDPoPBound` and `dpopSessionRequired`;
+  `ProviderStorageConformanceSuite.Requirement` has two. An exhaustive `switch` over any of them must
+  handle the new cases. `DPoPProofError`'s documented "every case is `invalid_dpop_proof`" is no longer
+  true of `useNonce`.
+- `DPoPSession.authorizationHeaders(accessToken:method:url:)` now sends a proof carrying `ath`. A
+  server that requires it refuses the old form.
+- `OAuthStorage.currentSchemaVersion` is 13. A database at 13 is read unharmed by a build that expects 12.
+- `DPoPProofError.challenge` now carries `algs`.
+- `OAuthServer.redeemDeviceCode(_:clientId:)` gained a defaulted `dpopKeyThumbprint:`; `TokenRequest`
+  gained a defaulted `dpopKeyThumbprint`.
+- A public client that loses its DPoP key can no longer refresh a bound token and must sign in again.
+
 ## [1.0.0-beta.24] — 2026-12-12
 
 SwiftIdentity is now `from: "1.0.0"`; no code change. It was the dual range `"0.11.0"..<"2.0.0"`

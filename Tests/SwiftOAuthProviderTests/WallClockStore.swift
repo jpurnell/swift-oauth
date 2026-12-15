@@ -122,6 +122,34 @@ actor WallClockStore: OAuthProviderStorage {
     func claimProofIdentifier(_ identifier: String, expiresAt: Date) async throws -> Bool {
         try await inner.claimProofIdentifier(identifier, expiresAt: expiresAt)
     }
+    // The DPoP requirements are forwarded as the clock ones are not: this store is faithful to the
+    // inner one in everything except the clock, so the conformance suite must fail it on the
+    // clock requirements only. Without these three it would take the protocol defaults, which
+    // refuse a binding and ignore the row cap, and fail two requirements that are not its fault.
+    func saveRefreshToken(
+        token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
+        grantId: String?, issuedAt: Date, keyThumbprint: String?
+    ) async throws {
+        // Through the protocol type: from an async context a call on the concrete
+        // `InMemoryOAuthStorage` resolves to the protocol's default, which refuses a binding.
+        let store: any OAuthProviderStorage = inner
+        try await store.saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt, subject: subject,
+            grantId: grantId, issuedAt: issuedAt, keyThumbprint: keyThumbprint)
+    }
+    var supportsDPoPBinding: Bool {
+        get async {
+            let store: any OAuthProviderStorage = inner
+            return await store.supportsDPoPBinding
+        }
+    }
+    func claimProofIdentifier(
+        _ identifier: String, expiresAt: Date, maximumTracked: Int
+    ) async throws -> Bool {
+        let store: any OAuthProviderStorage = inner
+        return try await store.claimProofIdentifier(
+            identifier, expiresAt: expiresAt, maximumTracked: maximumTracked)
+    }
     func sweepExpiredProofIdentifiers(now: Date) async throws -> Int {
         try await inner.sweepExpiredProofIdentifiers(now: now)
     }

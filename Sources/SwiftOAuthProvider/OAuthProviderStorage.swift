@@ -197,6 +197,31 @@ public protocol OAuthProviderStorage: Sendable {
         grantId: String?, issuedAt: Date
     ) async throws
 
+    /// ``saveRefreshToken(token:clientId:scope:expiresAt:subject:grantId:issuedAt:)`` bound to
+    /// the DPoP key whose RFC 7638 thumbprint is `keyThumbprint` — RFC 9449 section 5.
+    ///
+    /// The server calls this one when it issues a refresh token to a public client that proved
+    /// possession of a key. A later refresh must then come with a proof by the same key, and
+    /// the successor a rotation stores carries the same binding.
+    ///
+    /// **The default implementation throws when `keyThumbprint` is not `nil`.** It does not
+    /// drop the binding and save an unbound token: a binding recorded nowhere would leave a
+    /// refresh token that works for whoever holds it, which is the failure this package names
+    /// its worst, values recorded and never read back. With `nil` it forwards to the
+    /// requirement above. A store that overrides this must also return `true` from
+    /// ``supportsDPoPBinding`` and return the binding as ``RefreshTokenInfo/keyThumbprint``.
+    func saveRefreshToken(
+        token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
+        grantId: String?, issuedAt: Date, keyThumbprint: String?
+    ) async throws
+
+    /// Whether this store records and returns key bindings on refresh tokens.
+    ///
+    /// Defaults to `false`. The server refuses to issue a DPoP-bound token (with `server_error`,
+    /// before storing anything) on a store that answers `false`: a store that cannot hold the
+    /// binding must not be handed one to forget.
+    var supportsDPoPBinding: Bool { get async }
+
     /// ``getRefreshTokenInfo(token:)`` judging expiry at `now`. Defaults to that requirement and
     /// the wall clock; implement it to follow the server's clock.
     func getRefreshTokenInfo(token: String, now: Date) async throws -> RefreshTokenInfo?
@@ -384,6 +409,21 @@ public protocol OAuthProviderStorage: Sendable {
     /// than the proof stops being acceptable; a record may be dropped after it.
     func claimProofIdentifier(_ identifier: String, expiresAt: Date) async throws -> Bool
 
+    /// ``claimProofIdentifier(_:expiresAt:)`` for a table that holds at most `maximumTracked`
+    /// identifiers — RFC 9449 section 11.1, bounded.
+    ///
+    /// An identifier already held is `false` (a replay) however full the table is. A new one
+    /// when the table already holds `maximumTracked` throws
+    /// `OAuthError.temporarilyUnavailable`, which the HTTP layer answers `503`: nothing
+    /// is evicted early, because evicting a live identifier re-opens replay, and refusing is
+    /// the safe direction. The caller sweeps first, so only unexpired rows count.
+    ///
+    /// The default implementation ignores the limit and calls the requirement above. **A store
+    /// that supports DPoP must override it**; the conformance suite checks.
+    func claimProofIdentifier(
+        _ identifier: String, expiresAt: Date, maximumTracked: Int
+    ) async throws -> Bool
+
     /// Drops proof identifiers whose `expiresAt` is at or before `now`; returns how many.
     ///
     /// After this an identifier whose window has passed can be claimed again, which is safe
@@ -464,6 +504,31 @@ extension OAuthProviderStorage {
             certificateThumbprint: certificateThumbprint, subject: subject, grantId: grantId)
     }
 
+    /// Default: refuses a binding rather than dropping it, and otherwise saves through the
+    /// requirement without one. See the requirement for why.
+    public func saveRefreshToken(
+        token: String, clientId: String, scope: String?, expiresAt: Date, subject: String?,
+        grantId: String?, issuedAt: Date, keyThumbprint: String?
+    ) async throws {
+        guard keyThumbprint == nil else {
+            throw OAuthStorageError.databaseError(
+                "This storage cannot record a DPoP key binding on a refresh token.")
+        }
+        try await saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId, issuedAt: issuedAt)
+    }
+
+    /// Default: `false`. A store opts in by overriding this, and by recording what it is given.
+    public var supportsDPoPBinding: Bool { get async { false } }
+
+    /// Default: ignores the limit. See the requirement.
+    public func claimProofIdentifier(
+        _ identifier: String, expiresAt: Date, maximumTracked: Int
+    ) async throws -> Bool {
+        try await claimProofIdentifier(identifier, expiresAt: expiresAt)
+    }
+
     /// Default: ignores `now` and validates through the original requirement.
     public func validateAccessToken(token: String, now: Date) async throws -> TokenValidationResult {
         try await validateAccessToken(token: token)
@@ -511,7 +576,7 @@ extension OAuthProviderStorage {
             try await saveRefreshToken(
                 token: successor, clientId: info.clientId, scope: info.scope,
                 expiresAt: info.expiresAt, subject: info.subject, grantId: info.grantId,
-                issuedAt: now)
+                issuedAt: now, keyThumbprint: info.keyThumbprint)
         }
         return claim
     }

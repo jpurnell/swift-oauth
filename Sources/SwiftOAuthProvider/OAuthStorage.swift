@@ -169,8 +169,10 @@ public actor OAuthStorage {
     /// version 11 indexed the `subject` columns, so revoking everything a user holds is a lookup
     /// and not a table scan, and added `grant_id` to `access_tokens` and `refresh_tokens` and `rotated_at` to
     /// `refresh_tokens`; version 12 added `refresh_tokens.replaced_by`, the successor a spent
-    /// token was exchanged for, which the refresh grace window reads.
-    public static let currentSchemaVersion = 12
+    /// token was exchanged for, which the refresh grace window reads; version 13 added
+    /// `refresh_tokens.key_thumbprint`, the DPoP key a public client's refresh token is bound to,
+    /// and `clients.dpop_bound_access_tokens`, RFC 9449 section 5.2.
+    public static let currentSchemaVersion = 13
 
     /// Static helper to initialize database schema (runs before actor isolation)
     ///
@@ -523,6 +525,22 @@ public actor OAuthStorage {
             }
         }
 
+        // Version 13: DPoP (RFC 9449). Both columns are additive and nullable or defaulted, so
+        // a build that expects schema 12 reads this database unharmed and a rollback is a
+        // binary swap. NULL `key_thumbprint` is a refresh token that was never bound, which is
+        // every existing row: it stays usable with or without a proof. A client row without the
+        // flag does not require bound tokens, which is what it asked for when it registered.
+        if version < 13 && targetVersion >= 13 {
+            if try !columnExists(db: db, table: "refresh_tokens", column: "key_thumbprint") {
+                try executeStatic(db: db, sql: "ALTER TABLE refresh_tokens ADD COLUMN key_thumbprint TEXT")
+            }
+            if try !columnExists(db: db, table: "clients", column: "dpop_bound_access_tokens") {
+                try executeStatic(
+                    db: db,
+                    sql: "ALTER TABLE clients ADD COLUMN dpop_bound_access_tokens INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         if version < targetVersion {
             try executeStatic(db: db, sql: "PRAGMA user_version = \(targetVersion)")
         }
@@ -675,8 +693,9 @@ public actor OAuthStorage {
         try execute("""
             INSERT INTO clients
             (client_id, client_secret, client_name, redirect_uris, grant_types,
-             token_endpoint_auth_method, registration_date, scope_ceiling, application_type)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             token_endpoint_auth_method, registration_date, scope_ceiling, application_type,
+             dpop_bound_access_tokens)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(client_id) DO UPDATE SET
                 client_secret = CASE
                     WHEN excluded.token_endpoint_auth_method = 'none' THEN NULL
@@ -688,7 +707,8 @@ public actor OAuthStorage {
                 token_endpoint_auth_method = excluded.token_endpoint_auth_method,
                 registration_date = excluded.registration_date,
                 scope_ceiling = excluded.scope_ceiling,
-                application_type = excluded.application_type
+                application_type = excluded.application_type,
+                dpop_bound_access_tokens = excluded.dpop_bound_access_tokens
         """, parameters: [
             client.clientId,
             client.clientSecret.map(Self.sha256Hex) as Any,
@@ -698,7 +718,8 @@ public actor OAuthStorage {
             client.tokenEndpointAuthMethod,
             client.registrationDate.timeIntervalSince1970,
             client.scopeCeiling.map { $0.sorted().joined(separator: " ") } as Any,
-            client.applicationType.rawValue
+            client.applicationType.rawValue,
+            client.dpopBoundAccessTokens ? 1 : 0
         ])
     }
 
@@ -1092,7 +1113,7 @@ public actor OAuthStorage {
         defer { sqlite3_finalize(stmt) }
 
         let sql = """
-            SELECT client_id, scope, expires_at, revoked, audience, created_at, subject
+            SELECT client_id, scope, expires_at, revoked, audience, created_at, subject, key_thumbprint
             FROM access_tokens
             WHERE token_hash = ?
         """
@@ -1117,6 +1138,7 @@ public actor OAuthStorage {
         let audience = sqlite3_column_text(stmt, 4).map { String(cString: $0) }
         let issuedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
         let subject = sqlite3_column_text(stmt, 6).map { String(cString: $0) }
+        let boundTo = sqlite3_column_text(stmt, 7).map { String(cString: $0) }
 
         // No `iss` here: storage does not know which issuer it serves. `OAuthServer` adds it.
         return IntrospectionResult(
@@ -1126,7 +1148,9 @@ public actor OAuthStorage {
             subject: subject,
             audience: audience.map { [$0] },
             expiry: expiresAt,
-            issuedAt: issuedAt)
+            issuedAt: issuedAt,
+            confirmation: boundTo.map { IntrospectionResult.Confirmation(keyThumbprint: $0) },
+            tokenType: boundTo == nil ? nil : "DPoP")
     }
 
     /// Stores a device code and the short code the user will type — RFC 8628.
@@ -1448,6 +1472,38 @@ public actor OAuthStorage {
         return sqlite3_changes(db) > 0
     }
 
+    /// As ``claimProofIdentifier(_:expiresAt:)``, for a table that holds at most `maximumTracked`.
+    ///
+    /// An identifier already held is a replay, answered `false` whatever the row count. A new one
+    /// at the cap throws `OAuthError.temporarilyUnavailable`. The count and the insert run
+    /// in this actor with no suspension between them, so concurrent callers cannot slip past the
+    /// cap. A second process on the same file makes the cap approximate.
+    public func claimProofIdentifier(
+        _ identifier: String, expiresAt: Date, maximumTracked: Int
+    ) throws -> Bool {
+        var probe: OpaquePointer?
+        defer { sqlite3_finalize(probe) }
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM dpop_proofs WHERE jti = ?", -1, &probe, nil) == SQLITE_OK else {
+            throw storageFailure(db, "Failed to prepare statement")
+        }
+        sqlite3_bind_text(probe, 1, identifier, -1, SQLITE_TRANSIENT)
+        if try stepReturnsRow(probe) { return false }
+
+        var counter: OpaquePointer?
+        defer { sqlite3_finalize(counter) }
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM dpop_proofs", -1, &counter, nil) == SQLITE_OK else {
+            throw storageFailure(db, "Failed to prepare statement")
+        }
+        guard try stepReturnsRow(counter) else {
+            throw OAuthStorageError.databaseError("Failed to count the proof identifiers")
+        }
+        guard Int(sqlite3_column_int64(counter, 0)) < maximumTracked else {
+            throw OAuthError.temporarilyUnavailable(
+                "The replay table for DPoP proofs is full. Try again shortly.")
+        }
+        return try claimProofIdentifier(identifier, expiresAt: expiresAt)
+    }
+
     /// Removes proof identifiers that can no longer be replayed.
     ///
     /// - Returns: How many were removed.
@@ -1560,12 +1616,29 @@ public actor OAuthStorage {
         grantId: String?,
         issuedAt: Date
     ) throws {
+        try saveRefreshToken(
+            token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
+            subject: subject, grantId: grantId, issuedAt: issuedAt, keyThumbprint: nil)
+    }
+
+    /// Saves a refresh token bound to a DPoP key. See
+    /// ``OAuthProviderStorage/saveRefreshToken(token:clientId:scope:expiresAt:subject:grantId:issuedAt:keyThumbprint:)``.
+    public func saveRefreshToken(
+        token: String,
+        clientId: String,
+        scope: String?,
+        expiresAt: Date,
+        subject: String?,
+        grantId: String?,
+        issuedAt: Date,
+        keyThumbprint: String?
+    ) throws {
         let tokenHash = hashToken(token)
 
         try execute("""
             INSERT OR REPLACE INTO refresh_tokens
-            (token_hash, client_id, scope, expires_at, created_at, revoked, subject, grant_id)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            (token_hash, client_id, scope, expires_at, created_at, revoked, subject, grant_id, key_thumbprint)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
         """, parameters: [
             tokenHash,
             clientId,
@@ -1573,9 +1646,13 @@ public actor OAuthStorage {
             expiresAt.timeIntervalSince1970,
             issuedAt.timeIntervalSince1970,
             subject as Any,
-            grantId as Any
+            grantId as Any,
+            keyThumbprint as Any
         ])
     }
+
+    /// This store records the binding on a refresh token and returns it.
+    public var supportsDPoPBinding: Bool { true }
 
     /// Gets refresh token info if valid
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
@@ -1590,7 +1667,7 @@ public actor OAuthStorage {
         defer { sqlite3_finalize(stmt) }
 
         let sql = """
-            SELECT client_id, scope, expires_at, revoked, subject, grant_id, rotated_at
+            SELECT client_id, scope, expires_at, revoked, subject, grant_id, rotated_at, key_thumbprint
             FROM refresh_tokens
             WHERE token_hash = ?
         """
@@ -1618,8 +1695,10 @@ public actor OAuthStorage {
 
         let subject = sqlite3_column_text(stmt, 4).map { String(cString: $0) }
         let grantId = sqlite3_column_text(stmt, 5).map { String(cString: $0) }
+        let keyThumbprint = sqlite3_column_text(stmt, 7).map { String(cString: $0) }
         return RefreshTokenInfo(
-            clientId: clientId, scope: scope, expiresAt: expiresAt, subject: subject, grantId: grantId)
+            clientId: clientId, scope: scope, expiresAt: expiresAt, subject: subject, grantId: grantId,
+            keyThumbprint: keyThumbprint)
     }
 
     /// Spends a live refresh token for rotation, once. See
@@ -1644,7 +1723,7 @@ public actor OAuthStorage {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         let sql = """
-            SELECT client_id, scope, expires_at, subject, grant_id, rotated_at
+            SELECT client_id, scope, expires_at, subject, grant_id, rotated_at, key_thumbprint
             FROM refresh_tokens WHERE token_hash = ?
         """
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -1663,7 +1742,8 @@ public actor OAuthStorage {
                 scope: sqlite3_column_text(stmt, 1).map { String(cString: $0) },
                 expiresAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
                 subject: sqlite3_column_text(stmt, 3).map { String(cString: $0) },
-                grantId: grantId))
+                grantId: grantId,
+                keyThumbprint: sqlite3_column_text(stmt, 6).map { String(cString: $0) }))
         }
         // Declined: spent already (a replay, and it has a grant, because claiming gives one),
         // or revoked, or expired, which are not.
@@ -1712,11 +1792,12 @@ public actor OAuthStorage {
         var grantId: String?
         var rotatedAt: Double?
         var replacedBy: String?
+        var keyThumbprint: String?
 
         var info: RefreshTokenInfo {
             RefreshTokenInfo(
                 clientId: clientId, scope: scope, expiresAt: Date(timeIntervalSince1970: expiresAt),
-                subject: subject, grantId: grantId)
+                subject: subject, grantId: grantId, keyThumbprint: keyThumbprint)
         }
     }
 
@@ -1724,7 +1805,8 @@ public actor OAuthStorage {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         let sql = """
-            SELECT client_id, scope, expires_at, revoked, subject, grant_id, rotated_at, replaced_by
+            SELECT client_id, scope, expires_at, revoked, subject, grant_id, rotated_at, replaced_by,
+                   key_thumbprint
             FROM refresh_tokens WHERE token_hash = ?
         """
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -1741,7 +1823,8 @@ public actor OAuthStorage {
             subject: sqlite3_column_text(stmt, 4).map { String(cString: $0) },
             grantId: sqlite3_column_text(stmt, 5).map { String(cString: $0) },
             rotatedAt: sqlite3_column_type(stmt, 6) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, 6),
-            replacedBy: sqlite3_column_text(stmt, 7).map { String(cString: $0) })
+            replacedBy: sqlite3_column_text(stmt, 7).map { String(cString: $0) },
+            keyThumbprint: sqlite3_column_text(stmt, 8).map { String(cString: $0) })
     }
 
     private func rotateInTransaction(
@@ -1772,7 +1855,8 @@ public actor OAuthStorage {
             try saveRefreshToken(
                 token: successor, clientId: row.clientId, scope: row.scope,
                 expiresAt: Date(timeIntervalSince1970: row.expiresAt), subject: row.subject,
-                grantId: grantId, issuedAt: Date(timeIntervalSince1970: at))
+                grantId: grantId, issuedAt: Date(timeIntervalSince1970: at),
+                keyThumbprint: row.keyThumbprint)
             return .regranted(row.info)
         }
 
@@ -1785,11 +1869,12 @@ public actor OAuthStorage {
         try saveRefreshToken(
             token: successor, clientId: row.clientId, scope: row.scope,
             expiresAt: Date(timeIntervalSince1970: row.expiresAt), subject: row.subject,
-            grantId: grantId, issuedAt: Date(timeIntervalSince1970: at))
+            grantId: grantId, issuedAt: Date(timeIntervalSince1970: at),
+            keyThumbprint: row.keyThumbprint)
         var claimed = row.info
         claimed = RefreshTokenInfo(
             clientId: claimed.clientId, scope: claimed.scope, expiresAt: claimed.expiresAt,
-            subject: claimed.subject, grantId: grantId)
+            subject: claimed.subject, grantId: grantId, keyThumbprint: claimed.keyThumbprint)
         return .claimed(claimed)
     }
 
@@ -2027,7 +2112,8 @@ public actor OAuthStorage {
             tokenEndpointAuthMethod: tokenEndpointAuthMethod,
             registrationDate: registrationDate,
             applicationType: applicationType,
-            scopeCeiling: scopeCeiling
+            scopeCeiling: scopeCeiling,
+            dpopBoundAccessTokens: sqlite3_column_int(stmt, 9) != 0
         )
     }
 
@@ -2082,11 +2168,16 @@ public struct RefreshTokenInfo: Sendable, Equatable {
     /// The grant it was issued under, which every token refreshed from it also carries. `nil`
     /// for a token saved with none, and for every row from before schema 11.
     public let grantId: String?
+    /// The RFC 7638 thumbprint of the DPoP key this token is bound to, or `nil` for a token that
+    /// is not bound — RFC 9449 section 5. A bound token is refreshed only by a proof from this key.
+    public let keyThumbprint: String?
 
     /// Creates the description of a refresh token, for a store to return.
     public init(
-        clientId: String, scope: String?, expiresAt: Date, subject: String?, grantId: String? = nil
+        clientId: String, scope: String?, expiresAt: Date, subject: String?, grantId: String? = nil,
+        keyThumbprint: String? = nil
     ) {
+        self.keyThumbprint = keyThumbprint
         self.clientId = clientId
         self.scope = scope
         self.expiresAt = expiresAt
