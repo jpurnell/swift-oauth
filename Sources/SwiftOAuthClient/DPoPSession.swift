@@ -60,10 +60,12 @@ public struct DPoPSession: Sendable {
     /// - Parameters:
     ///   - method: The HTTP method.
     ///   - url: The request URI.
+    ///   - issuedAt: When the proof is made: its `iat`. The clock by default; a test supplies one
+    ///     so that the proof does not depend on the machine's date.
     /// - Returns: The value for the `DPoP` header.
     /// - Throws: If the proof could not be signed.
-    public func proof(method: String, url: URL) throws -> String {
-        try DPoPProof.create(method: method, url: url, using: signer)
+    public func proof(method: String, url: URL, issuedAt: Date = Date()) throws -> String {
+        try DPoPProof.create(method: method, url: url, using: signer, issuedAt: issuedAt)
     }
 
     /// The headers a request carrying a bound token needs.
@@ -78,14 +80,15 @@ public struct DPoPSession: Sendable {
     ///   - accessToken: The bound access token.
     ///   - method: The HTTP method.
     ///   - url: The request URI.
+    ///   - issuedAt: When the proof is made, as for ``proof(method:url:issuedAt:)``.
     /// - Returns: `Authorization` and `DPoP`, ready to merge into a request.
     /// - Throws: If the proof could not be signed.
     public func authorizationHeaders(
-        accessToken: String, method: String, url: URL
+        accessToken: String, method: String, url: URL, issuedAt: Date = Date()
     ) throws -> [String: String] {
         [
             "Authorization": "DPoP \(accessToken)",
-            "DPoP": try proof(method: method, url: url)
+            "DPoP": try proof(method: method, url: url, issuedAt: issuedAt)
         ]
     }
 }

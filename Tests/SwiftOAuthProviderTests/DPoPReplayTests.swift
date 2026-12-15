@@ -81,7 +81,7 @@ struct DPoPReplayTests {
     func freshProofIsAccepted(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
         let key = try ECDSAP384Signer.generate()
-        let now = Date()
+        let now = TestInstant.signing
         let proof = try DPoPProof.create(method: "GET", url: url, using: key, issuedAt: now)
 
         let verified = try await server.verifyDPoPProof(proof, method: "GET", url: url, now: now)
@@ -92,7 +92,7 @@ struct DPoPReplayTests {
     @Test("A replayed proof is refused with invalid_dpop_proof", arguments: StoreKind.allCases)
     func replayedProofIsRefused(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let now = Date()
+        let now = TestInstant.signing
         let proof = try DPoPProof.create(
             method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         _ = try await server.verifyDPoPProof(proof, method: "GET", url: url, now: now)
@@ -112,7 +112,7 @@ struct DPoPReplayTests {
           arguments: StoreKind.allCases)
     func badProofIsRefused(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let now = Date()
+        let now = TestInstant.signing
         let proof = try DPoPProof.create(
             method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
 
@@ -129,7 +129,7 @@ struct DPoPReplayTests {
     @Test("A refused proof does not spend its jti", arguments: StoreKind.allCases)
     func refusedProofDoesNotSpendItsIdentifier(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let now = Date()
+        let now = TestInstant.signing
         let proof = try DPoPProof.create(
             method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         _ = try? await server.verifyDPoPProof(proof, method: "POST", url: url, now: now)
@@ -144,7 +144,7 @@ struct DPoPReplayTests {
     func sameIdentifierAfterTheWindow(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
         let key = try ECDSAP384Signer.generate()
-        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = TestInstant.signing
         let later = first.addingTimeInterval(2 * DPoPProof.acceptableClockSkew + 1)
         var g1 = RepeatingGenerator()
         var g2 = RepeatingGenerator()
@@ -160,7 +160,7 @@ struct DPoPReplayTests {
     @Test("Of two concurrent presentations of one proof exactly one wins", arguments: StoreKind.allCases)
     func concurrentPresentationsHaveOneWinner(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let now = Date()
+        let now = TestInstant.signing
         let proof = try DPoPProof.create(
             method: "GET", url: url, using: try ECDSAP384Signer.generate(), issuedAt: now)
         let target = url
@@ -183,7 +183,7 @@ struct DPoPReplayTests {
           arguments: StoreKind.allCases)
     func es256ProofIsRefused(store kind: StoreKind) async throws {
         let (server, _) = try await makeServer(kind)
-        let now = Date()
+        let now = TestInstant.signing
         let key = P256.Signing.PrivateKey()
         let raw = key.publicKey.rawRepresentation
         let x = Base64URL.encode(raw.prefix(32))

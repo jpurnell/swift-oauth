@@ -90,7 +90,11 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.25.0"),
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-asn1.git", from: "1.0.0"),
-        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.3.0")
+        .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.3.0"),
+        // Test support only: spawns the second process of the two-process busy-timeout test, with
+        // the bound and the pipe draining that `bounded-io` requires of a subprocess. No product
+        // names it, so no consumer links it.
+        .package(url: "https://github.com/jpurnell/swift-process-kernel.git", from: "1.1.0")
     ],
     targets: [
         // Models, errors, grant types, PKCE. No behaviour beyond value types and
@@ -177,6 +181,15 @@ let package = Package(
             path: "Tests/RedirectWireStub",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        // Test support, in no product: one of two processes that write the same `oauth.db` at
+        // once, started by `OAuthStorageTwoProcessTests`. An executable because the property
+        // under test, SQLite's busy timeout across processes, cannot be reached from one.
+        .executableTarget(
+            name: "OAuthStorageContender",
+            dependencies: ["SwiftOAuthCore", "SwiftOAuthProvider"],
+            path: "Tests/OAuthStorageContender",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .testTarget(
             name: "SwiftOAuthCoreTests",
             dependencies: [
@@ -203,6 +216,8 @@ let package = Package(
             // without raw SQL the survival of pre-migration data is untestable.
             dependencies: [
                 "SwiftOAuthProvider", "SwiftOAuthProviderConformance", "CSQLite",
+                "OAuthStorageContender",
+                .product(name: "ProcessKernel", package: "swift-process-kernel"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SwiftSigning", package: "SwiftSigning"),
                 .product(name: "SwiftSigningCrypto", package: "SwiftSigning")

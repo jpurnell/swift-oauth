@@ -19,6 +19,22 @@ import Foundation
 /// refusing it locked out clients that depend on it, Claude Code among them: it registers
 /// `http://localhost:<port>/callback`, and 1.0.0-beta.11 answered that with `400
 /// invalid_client_metadata`.
+///
+/// ## What RFC 8252 asks of this package, and what it leaves to the host
+///
+/// - **§7.1 private-use schemes, §7.3 loopback, §8.3 and §8.4 registration rules:** enforced, as
+///   above.
+/// - **§7.2 claimed `https` redirects:** matched as exact strings. Whether a device's operating
+///   system really hands that URL to the app that claimed it is the platform's association check
+///   (app links, universal links), which an authorization server cannot perform: it never sees
+///   the device. This package does not claim to.
+/// - **§8.5 client authentication:** a native client is a public client. Registration of a
+///   native client that asks for a secret-based `token_endpoint_auth_method` yields `none` and no
+///   secret (``OAuthServer/registerClient(_:)``), because the section requires a server to "not
+///   accept the secret as proof of the client's identity".
+/// - **§8.6 impersonation and auto-approval:** whether a returning native app is approved
+///   without asking the user again is a consent decision, and the consent page is the host's
+///   (``ConsentPage``). This package never skips consent by itself.
 public enum RedirectURIMatcher {
 
     /// Whether `presented` is acceptable for a client that registered `registered`.

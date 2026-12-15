@@ -33,8 +33,8 @@ struct DPoPProofTests {
     /// A proof this client made verifies, and reports what it was made for.
     @Test("A proof round-trips and carries its method and URI")
     func proofRoundTrips() throws {
-        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key)
-        let verified = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource))
+        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing)
+        let verified = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource), now: TestInstant.signing)
 
         #expect(verified.method == "POST")
         #expect(verified.url.absoluteString == Self.resource)
@@ -46,10 +46,10 @@ struct DPoPProofTests {
     /// URL — the signature is valid, and only `htm` distinguishes them.
     @Test("A proof for one method is refused for another")
     func methodIsBound() throws {
-        let proof = try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key)
+        let proof = try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing)
 
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(proof, method: "DELETE", url: try url(Self.resource))
+            _ = try DPoPProof.verify(proof, method: "DELETE", url: try url(Self.resource), now: TestInstant.signing)
         }
     }
 
@@ -59,11 +59,11 @@ struct DPoPProofTests {
     /// against a different one — which is the attack DPoP most obviously exists to stop.
     @Test("A proof for one URI is refused for another")
     func uriIsBound() throws {
-        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key)
+        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing)
         let elsewhere = try #require(URL(string: "https://other.example.com/resource"))
 
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(proof, method: "POST", url: elsewhere)
+            _ = try DPoPProof.verify(proof, method: "POST", url: elsewhere, now: TestInstant.signing)
         }
     }
 
@@ -73,9 +73,9 @@ struct DPoPProofTests {
     @Test("Query and fragment are excluded from the URI comparison")
     func queryIsExcludedFromComparison() throws {
         let withQuery = try #require(URL(string: "https://api.example.com/resource?page=2"))
-        let proof = try DPoPProof.create(method: "GET", url: withQuery, using: key)
+        let proof = try DPoPProof.create(method: "GET", url: withQuery, using: key, issuedAt: TestInstant.signing)
 
-        let verified = try DPoPProof.verify(proof, method: "GET", url: withQuery)
+        let verified = try DPoPProof.verify(proof, method: "GET", url: withQuery, now: TestInstant.signing)
         #expect(verified.url.absoluteString == "https://api.example.com/resource")
     }
 
@@ -83,16 +83,16 @@ struct DPoPProofTests {
     @Test("A proof signed by another key is refused")
     func wrongKeyIsRefused() throws {
         let other = try ECDSAP384Signer.generate()
-        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key)
+        let proof = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing)
 
         // Swap in a different public key: the header's JWK must be the one that signed.
-        let tampered = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: other)
+        let tampered = try DPoPProof.create(method: "POST", url: try url(Self.resource), using: other, issuedAt: TestInstant.signing)
         let parts = proof.split(separator: ".").map(String.init)
         let otherParts = tampered.split(separator: ".").map(String.init)
         let mixed = "\(otherParts[0]).\(parts[1]).\(parts[2])"
 
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(mixed, method: "POST", url: try url(Self.resource))
+            _ = try DPoPProof.verify(mixed, method: "POST", url: try url(Self.resource), now: TestInstant.signing)
         }
     }
 
@@ -102,10 +102,10 @@ struct DPoPProofTests {
     func staleProofIsRefused() throws {
         let proof = try DPoPProof.create(
             method: "POST", url: try url(Self.resource), using: key,
-            issuedAt: Date().addingTimeInterval(-600))
+            issuedAt: TestInstant.signing.addingTimeInterval(-600))
 
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource))
+            _ = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource), now: TestInstant.signing)
         }
     }
 
@@ -115,10 +115,10 @@ struct DPoPProofTests {
     func futureProofIsRefused() throws {
         let proof = try DPoPProof.create(
             method: "POST", url: try url(Self.resource), using: key,
-            issuedAt: Date().addingTimeInterval(600))
+            issuedAt: TestInstant.signing.addingTimeInterval(600))
 
         #expect(throws: (any Error).self) {
-            _ = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource))
+            _ = try DPoPProof.verify(proof, method: "POST", url: try url(Self.resource), now: TestInstant.signing)
         }
     }
 
@@ -127,11 +127,13 @@ struct DPoPProofTests {
     @Test("Each proof carries a distinct identifier")
     func identifiersAreUnique() throws {
         let first = try DPoPProof.verify(
-            try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key),
-            method: "POST", url: try url(Self.resource))
+            try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing),
+            method: "POST", url: try url(Self.resource),
+            now: TestInstant.signing)
         let second = try DPoPProof.verify(
-            try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key),
-            method: "POST", url: try url(Self.resource))
+            try DPoPProof.create(method: "POST", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing),
+            method: "POST", url: try url(Self.resource),
+            now: TestInstant.signing)
 
         #expect(first.identifier != second.identifier)
         #expect(first.identifier.count >= 16, "a guessable jti is a replay window")
@@ -144,14 +146,17 @@ struct DPoPProofTests {
     @Test("The key thumbprint is stable per key and unique across keys")
     func thumbprintIdentifiesTheKey() throws {
         let a = try DPoPProof.verify(
-            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key),
-            method: "GET", url: try url(Self.resource))
+            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing),
+            method: "GET", url: try url(Self.resource),
+            now: TestInstant.signing)
         let b = try DPoPProof.verify(
-            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key),
-            method: "GET", url: try url(Self.resource))
+            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: key, issuedAt: TestInstant.signing),
+            method: "GET", url: try url(Self.resource),
+            now: TestInstant.signing)
         let other = try DPoPProof.verify(
-            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: try ECDSAP384Signer.generate()),
-            method: "GET", url: try url(Self.resource))
+            try DPoPProof.create(method: "GET", url: try url(Self.resource), using: try ECDSAP384Signer.generate(), issuedAt: TestInstant.signing),
+            method: "GET", url: try url(Self.resource),
+            now: TestInstant.signing)
 
         #expect(a.thumbprint == b.thumbprint)
         #expect(a.thumbprint != other.thumbprint)

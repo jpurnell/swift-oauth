@@ -22,8 +22,8 @@ struct DPoPInjectedGeneratorTests {
         let url = try #require(URL(string: "https://api.example.com/resource"))
         var generator = SeededGenerator(seed: seed)
         let proof = try DPoPProof.create(
-            method: "POST", url: url, using: key, generator: &generator)
-        return try DPoPProof.verify(proof, method: "POST", url: url).identifier
+            method: "POST", url: url, using: key, issuedAt: TestInstant.signing, generator: &generator)
+        return try DPoPProof.verify(proof, method: "POST", url: url, now: TestInstant.signing).identifier
     }
 
     @Test("The same seed gives the same identifier")

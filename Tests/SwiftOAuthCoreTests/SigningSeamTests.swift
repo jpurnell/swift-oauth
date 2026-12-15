@@ -85,7 +85,7 @@ struct SigningSeamTests {
     @Test("A proof's header is alg, typ, then the public key as a canonical JWK, with no kid")
     func proofHeader() throws {
         let signer = try ECDSAP384Signer.generate()
-        let proof = try DPoPProof.create(method: "GET", url: try url(), using: signer)
+        let proof = try DPoPProof.create(method: "GET", url: try url(), using: signer, issuedAt: TestInstant.signing)
         let jwk = try JSONWebKey(signer.publicKey).canonicalJSON
         #expect(try header(of: proof) == #"{"alg":"ES384","typ":"dpop+jwt","jwk":\#(jwk)}"#)
         #expect(jwk.hasPrefix(#"{"crv":"P-384","kty":"EC","x":""#))
@@ -121,7 +121,7 @@ struct SigningSeamTests {
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: DPoPProof.type)
         for accepting in [true, false] {
             #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-                _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: accepting)
+                _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: accepting, now: TestInstant.signing)
             }
         }
     }
@@ -133,14 +133,15 @@ struct SigningSeamTests {
         let keys = try Self.earlierKeys()
         // The default is off: the missing key identifier is what is refused first.
         #expect(throws: SigningError.unknownKeyIdentifier) {
-            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt")
+            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", now: TestInstant.signing)
         }
         #expect(throws: SigningError.unknownKeyIdentifier) {
-            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false)
+            _ = try CompactJWS.verify(Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false, now: TestInstant.signing)
         }
         // The opt-in still reads it.
         let payload = try CompactJWS.verify(
-            Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+            Self.earlierToken, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true,
+            now: TestInstant.signing)
         #expect(String(decoding: payload, as: UTF8.self) == #"{"iss":"joe","exp":1300819380}"#)
     }
 
@@ -150,13 +151,13 @@ struct SigningSeamTests {
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: CompactJWS.genericType)
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt")
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", now: TestInstant.signing)
         }
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false)
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: false, now: TestInstant.signing)
         }
         #expect(throws: Never.self) {
-            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true, now: TestInstant.signing)
         }
     }
 
@@ -166,10 +167,10 @@ struct SigningSeamTests {
         let keys = try KeyRing([signer.publicKey])
         let token = try signer.compactJWS(payload: Data("{}".utf8), type: nil, key: .derivedKeyID)
         #expect(throws: CompactJWS.Failure.wrongType(expected: "oauth-authz-req+jwt")) {
-            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt")
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", now: TestInstant.signing)
         }
         #expect(throws: Never.self) {
-            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true)
+            _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", acceptingEarlierTokens: true, now: TestInstant.signing)
         }
     }
 
@@ -178,7 +179,7 @@ struct SigningSeamTests {
         let signer = try ECDSAP384Signer.generate()
         let keys = try KeyRing([signer.publicKey])
         let token = try CompactJWS.sign(payload: Data("{}".utf8), using: signer, type: "oauth-authz-req+jwt")
-        #expect(throws: Never.self) { _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt") }
+        #expect(throws: Never.self) { _ = try CompactJWS.verify(token, using: keys, type: "oauth-authz-req+jwt", now: TestInstant.signing) }
     }
 
     @Test("A token with no kid is tried against both of two live keys")
@@ -187,12 +188,14 @@ struct SigningSeamTests {
         let both = try Self.earlierKeys().adding(other.publicKey)
         #expect(throws: Never.self) {
             _ = try CompactJWS.verify(
-                Self.earlierToken, using: both, type: CompactJWS.genericType, acceptingEarlierTokens: true)
+                Self.earlierToken, using: both, type: CompactJWS.genericType, acceptingEarlierTokens: true,
+                now: TestInstant.signing)
         }
         #expect(throws: SigningError.invalidSignature) {
             _ = try CompactJWS.verify(
                 Self.earlierToken, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType,
-                acceptingEarlierTokens: true)
+                acceptingEarlierTokens: true,
+                now: TestInstant.signing)
         }
     }
 
@@ -207,7 +210,7 @@ struct SigningSeamTests {
             var padded = parts
             padded[index] += "="
             #expect(throws: SigningError.malformedJWS, "segment \(index)") {
-                _ = try CompactJWS.verify(padded.joined(separator: "."), using: keys, type: CompactJWS.genericType)
+                _ = try CompactJWS.verify(padded.joined(separator: "."), using: keys, type: CompactJWS.genericType, now: TestInstant.signing)
             }
         }
         // The standard alphabet in place of the URL-safe one: the recorded signature has both '-' and '_'.
@@ -215,7 +218,7 @@ struct SigningSeamTests {
         standard[2] = standard[2].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         #expect(standard[2] != parts[2])
         #expect(throws: SigningError.malformedJWS) {
-            _ = try CompactJWS.verify(standard.joined(separator: "."), using: keys, type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(standard.joined(separator: "."), using: keys, type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -242,9 +245,9 @@ struct SigningSeamTests {
     @Test("A host that chooses ML-DSA-87 signs proofs with it, and they verify", .enabled(if: SigningSeamTests.hasMLDSA))
     func mldsaProofRoundTrip() throws {
         let signer = try MLDSA87Signer.generate()
-        let proof = try DPoPProof.create(method: "POST", url: try url(), using: signer)
+        let proof = try DPoPProof.create(method: "POST", url: try url(), using: signer, issuedAt: TestInstant.signing)
         #expect(try header(of: proof).hasPrefix(#"{"alg":"ML-DSA-87","typ":"dpop+jwt","jwk":{"alg":"ML-DSA-87","kty":"AKP","pub":""#))
-        let verified = try DPoPProof.verify(proof, method: "POST", url: try url())
+        let verified = try DPoPProof.verify(proof, method: "POST", url: try url(), now: TestInstant.signing)
         #expect(verified.thumbprint == (try DPoPProof.thumbprint(of: signer.publicKey)))
     }
 }

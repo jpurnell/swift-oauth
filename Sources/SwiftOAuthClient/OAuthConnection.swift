@@ -162,7 +162,9 @@ public actor OAuthConnection {
         return BegunAuthorization(
             url: authorizationURL(state: state, challenge: challenge, redirectURI: redirectURI),
             pending: PendingAuthorization(
-                state: state, verifier: verifier, redirectURI: redirectURI))
+                state: state, verifier: verifier, redirectURI: redirectURI,
+                issuer: configuration.issuer,
+                issuerRequired: configuration.requiresIssuerInResponse))
     }
 
     /// Completes an authorization from the provider's callback.

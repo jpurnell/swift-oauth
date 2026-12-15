@@ -26,7 +26,7 @@ struct JWSTests {
         let payload = Data(#"{"iss":"client-1"}"#.utf8)
 
         let token = try CompactJWS.sign(payload: payload, using: key, type: CompactJWS.genericType)
-        let verified = try CompactJWS.verify(token, using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+        let verified = try CompactJWS.verify(token, using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
 
         #expect(verified == payload)
     }
@@ -41,7 +41,7 @@ struct JWSTests {
         let token = try CompactJWS.sign(payload: Data(#"{}"#.utf8), using: signer, type: CompactJWS.genericType)
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(token, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(token, using: try KeyRing([other.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -58,7 +58,7 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -80,7 +80,7 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("\(header).\(payload).", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify("\(header).\(payload).", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -96,7 +96,7 @@ struct JWSTests {
             .replacingOccurrences(of: "=", with: "")
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify(parts.joined(separator: "."), using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 
@@ -106,10 +106,10 @@ struct JWSTests {
         let key = try ECDSAP384Signer.generate()
 
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("not.a.valid.jws", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify("not.a.valid.jws", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
         #expect(throws: (any Error).self) {
-            _ = try CompactJWS.verify("onlyonepart", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType)
+            _ = try CompactJWS.verify("onlyonepart", using: try KeyRing([key.publicKey]), type: CompactJWS.genericType, now: TestInstant.signing)
         }
     }
 }
