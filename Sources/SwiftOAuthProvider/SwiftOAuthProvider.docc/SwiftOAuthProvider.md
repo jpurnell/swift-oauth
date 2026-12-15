@@ -38,6 +38,28 @@ Most of the work of an authorization server is declining things precisely.
   (``RegisteredClient/scopeCeiling``), its tokens last 15 minutes by default, and it is
   never given a refresh token. Every other deployment answers `unsupported_grant_type`.
 
+### What the handler writes on the wire
+
+- **DPoP-bound tokens are issued and enforced, and off by default.** ``DPoPPolicy`` is `.off`,
+  `.optional` or `.required`; under `.off` a `DPoP` header at the token endpoint is ignored and every
+  token is a `Bearer`. Otherwise the token endpoint checks the proof (method, URL, freshness,
+  algorithm, nonce) and binds the access token, and a public client's refresh token, to the proof's
+  key; a resource checks the proof with `validateAuthorizedRequest`. The optional `dpop_jkt`
+  authorization-request parameter (RFC 9449 section 10) is **not supported**.
+- **RFC 9207 is on the wire.** Every authorization redirect the handler builds carries `iss`, and the
+  metadata says `authorization_response_iss_parameter_supported: true`.
+- **A native client that holds a secret is registered public** (RFC 8252 section 8.5): the secret is
+  not accepted as proof of identity, and the registration response says `none`.
+- **The SQLite schema is at version 13**, one way. ``OAuthStorage/currentSchemaVersion`` is not a
+  contract: it is the number this build writes, and it changes in minor releases.
+
+### Calling a concrete store from async code
+
+``OAuthServer`` holds a store as `any OAuthProviderStorage`. A caller that holds the concrete
+``InMemoryOAuthStorage`` or ``OAuthStorage`` and calls a clock-carrying requirement from async code gets
+the protocol extension's default, which ignores the clock, and not the store's own method. See
+``OAuthProviderStorage`` for the cause and for what to hold instead.
+
 ### Storage is yours
 
 ``OAuthProviderStorage`` is the expectation: exactly the operations ``OAuthServer`` performs.

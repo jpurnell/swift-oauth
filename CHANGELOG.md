@@ -7,11 +7,155 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Removed (breaking)
+## [1.0.0-rc.1] — 2026-12-15
+
+The release candidate for 1.0.0. **The API freezes here** unless a consumer finds a defect in this
+candidate's window: after 1.0.0 a public name can only be removed in 2.0, so this is the release in
+which to say what is wrong with one. This entry states what 1.0 means, lists every break since
+`1.0.0-beta.24`, and gives the migration for each; the changes themselves follow, by area.
+
+### What 1.0 means
+
+From 1.0.0 every public declaration in the five library products (`SwiftOAuthCore`,
+`SwiftOAuthProvider`, `SwiftOAuthClient`, `SwiftOAuthProviderConformance`, `SwiftOAuthMTLS`) is kept.
+Five rules govern a 1.x release:
+
+1. **No new cases on a public enum.** A new case breaks every exhaustive `switch` in a source
+   dependency. A new condition arrives as a new type, as `DPoPProofError` sits beside `OAuthError`.
+2. **A new requirement on a public protocol ships with a default, and a default never silently drops
+   what it was given.** It does the work or it throws.
+3. **Adding a defaulted parameter or property is a minor release; removing, renaming or reordering is a
+   major one.**
+4. **Behaviour a consumer can rely on is contract, even if undocumented, once a consumer's test pins
+   it.** A new guaranteed behaviour gets a conformance check in the same release.
+5. **A breaking change in any of the five products is a major version for all of them,** because they
+   ship together.
+
+*Contract:* public declarations; the HTTP shapes `OAuthHTTPHandler` produces (status codes, JSON field
+names, headers named in the RFCs); the rule that any 1.x opens a database an earlier 1.x wrote and
+migrates it forward, one way, with no downgrade; the algorithm names accepted. *Not contract:* the
+wording of `errorDescription` and `error_description`; the HTML of the consent and device pages; log
+messages; `OAuthStorage.currentSchemaVersion` and the table layout; default lifetimes (they are
+parameters); the algorithm removal date (it is policy, below).
+
+### Policy dates
+
+- **ES384 is accepted through 2027-06-08 and refused from 2027-06-09 (UTC).** ML-DSA-87 is accepted
+  wherever the running process can verify it, on every date, and is not the default signer. ES256 is
+  never accepted by this package. ES384 stays the default signer.
+- **2027-05-01: the owner decides.** Extend the ES384 date (after a review of SwiftSigning's
+  cryptography inventory), or make ML-DSA-87 the default signer (after the proof's size is measured
+  against header limits, and with a counterparty that verifies it), or both. Each is a minor release.
+  `DecisionTripwire` turns red on 2027-05-09, thirty days before ES384 ends, and says so. Deployments
+  must update then.
+
+### Breaking changes since 1.0.0-beta.24, and the migration for each
+
+`swift package diagnose-api-breaking-changes v1.0.0-beta.24` over the five products reports 46
+findings, 13 in `SwiftOAuthClient`, 14 in `SwiftOAuthCore`, none in `SwiftOAuthMTLS`, 13 in
+`SwiftOAuthProvider` and 6 in `SwiftOAuthProviderConformance` (run on the tree of this entry, Swift
+6.4.3, macOS). No allowlist was used: the list is recorded here and not excluded from a check. They
+fall into four kinds.
+
+**1. A product removed.** `SwiftOAuthIdentity` (not in the digester's product list; it is a removed
+product). Migration: remove it from the `swift-oauth` products in the manifest, depend on the separate
+package `swift-oauth-identity` at version 1.0.0 or later, and name its `SwiftOAuthIdentity` product.
+The module and every type keep their names, so no code changes. This package no longer resolves
+`swift-identity`.
+
+**2. A parameter or declaration removed on purpose (source-breaking).**
+
+- **`acceptingEarlierTokens` is deleted from `RequestObject.verify`** (and from the internal verifier
+  beneath it). Digester: `RequestObject.verify(_:clientId:issuer:using:acceptingEarlierTokens:now:)`
+  has parameter 4 changed from `Bool` to `Date`, and was renamed to
+  `verify(_:clientId:issuer:using:now:)`. Strictness is the only behaviour: a request object needs a
+  `kid` and the type `oauth-authz-req+jwt`; no `kid` is `SigningError.unknownKeyIdentifier`, a
+  `typ` of `JWT` or none is `CompactJWS.Failure.wrongType`. **A caller that passed
+  `acceptingEarlierTokens: false` (the default since beta.23) deletes the argument. A caller that passed
+  `true` must have its counterparties add a `kid` and the registered `typ`**; there is no switch to read
+  the earlier form. If an untyped counterparty turns up, an additive
+  `verify(..., allowingUntyped:)` can come in a 1.x minor; removal later would be impossible, which is
+  why the parameter went now. Nothing in the maintainer's workspace called either function.
+- **Demoted from public by the pruning audit, each with no caller in any package that imports a
+  swift-oauth module:** `CompactJWS.sign(payload:using:type:)`, `CompactJWS.policy` (it names
+  SwiftSigning's `VerificationPolicy`) and `CompactJWS.genericType` (internal);
+  `CompactJWS.verify` (now `package`: `RequestObject.verify` is its one caller; the digester still
+  reports it renamed, since it sees `package`); `OAuthStorage.listTables()`,
+  `OAuthStorage.containsRawToken(_:)` (both documented as "for testing") and
+  `OAuthStorage.getAuthorizationCode(code:)` (a non-consuming read of a single-use artifact; the public
+  way is `consumeAuthorizationCode(code:)`); and the `DeviceFlow` polling enum (internal to
+  `DeviceAuthorizationClient`). **Migration:** use `RequestObject.verify`, `DeviceAuthorizationClient`
+  and `consumeAuthorizationCode(code:)`; to build or verify other JWS, use SwiftSigning directly, as
+  this package does.
+
+**3. Enum cases added (source-breaking for an exhaustive `switch`; each arrived before the freeze, as
+rule 1 requires).** Migration for each: handle the new case, or add `default:` if you accept that the
+next release could add another (it will not, at 1.x).
+
+- `DPoPProofError.useNonce(_:)` (wire code `use_dpop_nonce`; `DPoPProofError`'s "every case is
+  `invalid_dpop_proof`" is no longer true of it).
+- `DPoPProof.Failure.accessTokenHashMissing`, `.accessTokenHashMismatch`.
+- `ConnectionError.tokenNotDPoPBound`, `.dpopSessionRequired`.
+- `CallbackError.issuerMismatch`.
+- `ProviderStorageConformanceSuite.Requirement`: `.dpopBinding`, `.proofTableIsBounded`,
+  `.csrfFollowsTheServersClock`, `.accessTokenFollowsTheServersClock`,
+  `.refreshTokenFollowsTheServersClock`, `.pushedRequestFollowsTheServersClock`. Beyond the switch, a
+  third-party store that was conformant against beta.23 may now report failures: the new checks catch a
+  store that ignores the server's clock or that drops a DPoP binding. That is their purpose.
+
+**4. Reported by the digester as removed or renamed, and source-compatible: a defaulted parameter was
+added in front of the old ones' labels.** A call that names its arguments compiles unchanged (rule 3,
+a minor-release change). It is a break only for a caller that takes the initialiser or function as a
+value (`OAuthServer.init` as a function reference) or an ABI consumer, and a source dependency is
+neither. Checked, not assumed: for each, the old labels are a subsequence, in order, of the new ones
+(from the symbol graph), and the existing tests, which still call the old forms, compile.
+
+- `OAuthServer.init(...)` (a `dpop:` policy), `OAuthHTTPHandler.init(server:)` (`resourceNonces:`),
+  `TokenRequest.init` (`dpopKeyThumbprint`), `RefreshTokenInfo.init` (`keyThumbprint`),
+  `RegisteredClient.init` and `ClientRegistrationRequest.init` (`dpopBoundAccessTokens`),
+  `IntrospectionResult.init` (`confirmation`, `tokenType`), `OAuthServer.redeemDeviceCode(_:clientId:)`
+  (`dpopKeyThumbprint:`).
+- `DPoPProof.create(...)` and `.verify(...)` (`accessToken:`, `nonce:`, inserted before `now:` and
+  `generator:`; both defaulted), `DPoPSession.init(signer:)` (`nonces:`), `DPoPSession.proof(...)` and
+  `.authorizationHeaders(...)` (`issuedAt:`), `StoredCredential.init` (`tokenType`),
+  `PendingAuthorization.init` (`issuer`, `issuerRequired`), `ProviderConfiguration.init` (`issuer`,
+  `requiresIssuerInResponse`), `AuthorizationServerMetadata.init`
+  (`authorizationResponseIssParameterSupported`), `OAuthConnection.init` (`dpop`, `requireBinding`),
+  `DeviceAuthorizationClient.init` (`dpop`).
+
+**Behaviour changes that reach a consumer at its next update** (not API breaks): a request object with
+no `kid` or the wrong `typ` is refused (see 2); every authorization redirect carries `iss` (a client
+that rejects unknown redirect parameters would see it; MCP clients check it); a native client's secret is
+dropped at registration (below); `DPoPSession.authorizationHeaders(accessToken:method:url:)` now sends a
+proof carrying `ath`, which a server that requires it needs; a public client that loses its DPoP key
+cannot refresh a bound token and must sign in again; the database is at schema 13 (a database at 13 is
+read unharmed by a build that expects 12, one way).
+
+**A trap, documented and pinned, not changed.** A call on the concrete `InMemoryOAuthStorage` or
+`OAuthStorage` from async code runs the protocol's default for a clock-carrying requirement, which
+ignores the clock; through `any OAuthProviderStorage`, as `OAuthServer` holds it, the store's own method
+runs. See the DocC of `OAuthProviderStorage` and `ConcreteStoreResolutionTests`. The protocol's shape is
+not changed at 1.0 without a test showing a fix that is not itself a break.
+
+**Not supported.** The optional `dpop_jkt` authorization-request parameter (RFC 9449 section 10) was
+cut. A client that sends it is not refused and is not bound by it; it binds at the token endpoint as
+any other.
+
+### Verified
+
+macOS, Swift 6.4.3: 1027 tests (five Swift Testing runs: 601, 8, 190, 46, 182), quality gate with no
+errors and no warnings. Linux x86_64, Swift 6.4.3, at commit 008ead9 (before the pruning audit):
+1017 tests pass, 6 skipped (three ML-DSA verification, three https loopback). The https loopback paths
+are not exercised on Linux, and ML-DSA proofs cannot be verified there. The commits after 008ead9 have
+not been run on Linux.
+
+### The changes, by area
+
+#### Removed (breaking)
 
 - **The `SwiftOAuthIdentity` product and target are gone, and with them the `swift-identity`
   dependency.** The bridge from an introspected access token to a SwiftIdentity subject now lives in
-  its own package, [swift-oauth-identity](https://github.com/jpurnell/swift-oauth-identity). Its
+  its own package, swift-oauth-identity. Its
   public types name SwiftIdentity's, so keeping it here meant a SwiftIdentity major would force a
   swift-oauth major, and every consumer of this package resolved and downloaded `swift-identity`
   whether it used the bridge or not. This package no longer resolves `swift-identity` at all.
@@ -19,14 +163,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   public type was renamed or altered (`OAuthIdentityStore`, `OAuthAccessToken`,
   `OAuthIdentityRefusal`, `AudienceRequirement`). In the manifest, remove `SwiftOAuthIdentity` from
   the `swift-oauth` product list, add
-  `.package(url: "https://github.com/jpurnell/swift-oauth-identity.git", from: "1.0.0")`, and name
-  `.product(name: "SwiftOAuthIdentity", package: "swift-oauth-identity")`. No manifest in the
+  the package `swift-oauth-identity` at version 1.0.0 or later, and name
+  the product `SwiftOAuthIdentity` from it. No manifest in the
   maintainer's workspace named the product (checked 2026-12-15), so no known consumer is affected.
 - `SwiftOAuthConformanceTests` no longer carries `ProviderIdentitySourceTests`; it moved with the
   bridge, because the question it asks (can the provider be an identity source) needs the bridge to
   answer.
 
-### Changed
+#### Changed
 
 - **The README and DocC state what the code does.** PAR (RFC 9126), request objects (RFC 9101),
   token exchange (RFC 8693) and mutual TLS (RFC 8705) are described as building blocks a host
@@ -40,7 +184,7 @@ The gap-building and test-hardening half of the 1.0 contract. Nothing here remov
 behaviour, five new public enum cases (one on `CallbackError`, four on the conformance `Requirement`),
 defaulted parameters and fields, and fixes tests.
 
-### Policy dates
+#### Policy dates
 
 - **ES384 is accepted through 2027-06-08 and refused from 2027-06-09 (UTC).** ML-DSA-87 is accepted
   wherever the running process can verify it, on every date. ES256 is never accepted by this package.
@@ -50,7 +194,7 @@ defaulted parameters and fields, and fixes tests.
   against header limits, and with a counterparty that verifies it), or both. Each is a minor release.
   `DecisionTripwire` turns red on 2027-05-09, thirty days before ES384 ends, and says so.
 
-### Added
+#### Added
 
 - **RFC 9207, on the wire.** `OAuthHTTPHandler` writes `iss` (the server's issuer) on every
   authorization redirect it builds: the approval, the user's denial and an error after approval.
@@ -77,7 +221,7 @@ defaulted parameters and fields, and fixes tests.
 - **`DPoPSession.proof(method:url:issuedAt:)` and `authorizationHeaders(...issuedAt:)`**, defaulting to
   the clock, as `DPoPProof.create` already did.
 
-### Changed
+#### Changed
 
 - **RFC 8252 §8.5: a native client is registered public.** A registration with
   `application_type: native` that asks for `client_secret_basic` or `client_secret_post` is stored with
@@ -92,7 +236,7 @@ defaulted parameters and fields, and fixes tests.
 - **A new case on a public enum: `CallbackError.issuerMismatch`**, and four on the conformance
   `Requirement`. These land before the freeze, as the five 1.x rules require.
 
-### Tests
+#### Tests
 
 - **No test that signs or verifies ES384 reads the real date.** Found by moving the removal date behind
   the real clock and running the whole suite: 13 files failed. Each now signs and verifies at one fixed
@@ -114,13 +258,13 @@ defaulted parameters and fields, and fixes tests.
 - **RFC 9207 and §8.5** each have provider, client and cross-half tests, including the provider's redirect
   read by the client's check over the real handler.
 
-### Not changed here
+#### Not changed here
 
 - The README's wording about PAR, JAR and mTLS is the documentation pass's.
 - The cryptography inventory: `quality-gate` only advises on it (it "never gates") and reports nothing
   for this package, so none is added.
 
-### Added
+#### Added
 
 - **DPoP (RFC 9449) is finished, and off by default.** An authorization server that issues
   sender-constrained tokens, a resource entry point that enforces them, a client that obtains and
@@ -177,7 +321,7 @@ defaulted parameters and fields, and fixes tests.
   optional in the RFC. A client that sends it is not refused and is not bound to by it; it binds at the
   token endpoint as any other. Stated here so the gap is a decision on the record and not a surprise.
 
-### Changed
+#### Changed
 
 - **Breaking, before the freeze.** `DPoPProofError` has a new case, `useNonce(_:)`; `DPoPProof.Failure`
   has two, `accessTokenHashMissing` and `accessTokenHashMismatch`; `OAuthIdentityRefusal` has one,
@@ -192,6 +336,7 @@ defaulted parameters and fields, and fixes tests.
 - `OAuthServer.redeemDeviceCode(_:clientId:)` gained a defaulted `dpopKeyThumbprint:`; `TokenRequest`
   gained a defaulted `dpopKeyThumbprint`.
 - A public client that loses its DPoP key can no longer refresh a bound token and must sign in again.
+
 
 ## [1.0.0-beta.24] — 2026-12-12
 
@@ -2485,7 +2630,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...v1.0.0-rc.1
 [1.0.0-beta.24]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...v1.0.0-beta.24
 [1.0.0-beta.23]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.22...v1.0.0-beta.23
 [1.0.0-beta.22]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.21...v1.0.0-beta.22

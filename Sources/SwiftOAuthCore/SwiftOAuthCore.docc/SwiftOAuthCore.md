@@ -28,6 +28,25 @@ alone. ``PKCE/generateCodeChallenge(verifier:method:)`` and
 ``PKCE/verifyCodeChallenge(verifier:challenge:method:)`` are the same code, called
 from both ends.
 
+### What 1.0 freezes
+
+From 1.0.0 every public declaration in `SwiftOAuthCore`, `SwiftOAuthProvider`, `SwiftOAuthClient`,
+`SwiftOAuthMTLS` and `SwiftOAuthProviderConformance` is kept, and five rules govern a 1.x release:
+
+1. A public enum gains no new case. A new condition arrives as a new type.
+2. A new requirement on a public protocol ships with a default, and a default never silently drops
+   what it was given: it does the work or it throws.
+3. Adding a defaulted parameter or property is a minor release; removing, renaming or reordering is
+   a major one.
+4. Behaviour a consumer can rely on is contract once a consumer's test pins it, and a new guaranteed
+   behaviour gets a conformance check in the same release.
+5. A breaking change in any of those five products is a major version for all of them, because they
+   ship together.
+
+Not contract: the wording of `error_description`, the HTML of the consent and device pages, log
+messages, the SQLite table layout and `currentSchemaVersion`, default lifetimes, and the algorithm
+removal date (`CompactJWS.es384RemovalDate`), which is policy and moves in a minor release.
+
 ### Signatures come from SwiftSigning
 
 ``CompactJWS`` has no JWS implementation of its own: the header, base64url, the signing input and
