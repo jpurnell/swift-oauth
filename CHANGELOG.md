@@ -7,6 +7,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] — 2026-12-16
+
+Adds the one thing rc.1 listed as not supported: authorization code binding (`dpop_jkt`, RFC 9449
+section 10). Additive. `swift package diagnose-api-breaking-changes v1.0.0-rc.1` over the five products
+reports no breaking changes (Swift 6.4.3, macOS).
+
+### Added
+
+- `dpop_jkt` on `AuthorizationRequest`, `AuthorizationCode`, `PushedAuthorizationRequest`,
+  `RequestObject` and `ConsentPage`, each through a new initialiser or property; existing signatures
+  are unchanged. A code issued with it redeems only with a proof from that key, else `invalid_grant`.
+  A server with DPoP off, or a malformed value, is `invalid_request`.
+- `OAuthServer.pushAuthorizationRequest(…dpopJkt:dpopHeaders:)`: the key may be named by the parameter,
+  by a `DPoP` header on the pushed request (section 10.1), or both, and they must agree.
+- `OAuthProviderStorage.supportsCodeBinding` (default `false`) and a `savePushedRequest` with `dpopJkt:`
+  whose default throws rather than drops it. The conformance suite's `dpopBinding` requirement checks
+  both.
+
+### Changed
+
+- **Storage that does not implement `supportsCodeBinding` now refuses a request carrying `dpop_jkt`**
+  with `server_error`. rc.1 ignored the parameter. A third-party store that keeps the new fields should
+  return `true`.
+- `OAuthConnection.authorizationURL` adds `dpop_jkt` when it has a `DPoPSession` and `requireBinding`
+  is `true`.
+- SQLite schema 14: a nullable `dpop_jkt` column on `authorization_codes` and `pushed_requests`, one way.
+  A build expecting schema 13 reads the database unharmed.
+
 ## [1.0.0-rc.1] — 2026-12-15
 
 The release candidate for 1.0.0. **The API freezes here** unless a consumer finds a defect in this
@@ -139,7 +167,7 @@ not changed at 1.0 without a test showing a fix that is not itself a break.
 
 **Not supported.** The optional `dpop_jkt` authorization-request parameter (RFC 9449 section 10) was
 cut. A client that sends it is not refused and is not bound by it; it binds at the token endpoint as
-any other.
+any other. *(Added in 1.0.0-rc.2, above.)*
 
 ### Verified
 
@@ -2630,7 +2658,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...v1.0.0-rc.1
 [1.0.0-beta.24]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...v1.0.0-beta.24
 [1.0.0-beta.23]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.22...v1.0.0-beta.23

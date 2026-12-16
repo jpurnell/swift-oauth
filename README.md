@@ -66,7 +66,7 @@ problem, which is what stops each caller reinventing them slightly differently.
 
 ## Installation
 
-Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, at **version 1.0.0-rc.1 or
+Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, at **version 1.0.0-rc.2 or
 later**. Until 1.0.0 is tagged that is a release candidate: a requirement whose lower bound is a
 prerelease selects newer prereleases (checked 2026-11-24 with a beta lower bound, which resolved to
 the next beta), so a consumer takes a fix without editing its manifest. The release candidate exists so
@@ -97,7 +97,7 @@ compile. ML-DSA-87 needs an Apple operating system from 26; earlier ones, and Li
 
 ## Status
 
-**1.0.0-rc.1.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
+**1.0.0-rc.2.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
 with rotation, client credentials, the device grant (RFC 8628), introspection (RFC 7662),
 revocation (RFC 7009), dynamic registration (RFC 7591), resource indicators (RFC 8707), both
 metadata documents (RFC 8414, RFC 9728), **issuer identification on every authorization response
@@ -135,8 +135,15 @@ binds the token to its key; no proof gets a `Bearer`) or `.required`. The token 
 access token, and a public client's refresh token, to the proof's key; a resource accepts a bound token
 through `OAuthHTTPHandler.validateAuthorizedRequest`, which checks the proof, its `ath` and an optional
 nonce; the client half sends proofs, retries once on a `use_dpop_nonce` answer and keeps the token
-type. **The optional `dpop_jkt` authorization-request parameter (RFC 9449 section 10) is not
-supported.** A client that sends it is not refused and is not bound by it.
+type.
+
+**The authorization code can be bound too** (`dpop_jkt`, RFC 9449 section 10). A code issued with it is
+redeemed only by a proof from the named key. `/authorize` and the consent page carry it, a
+`RequestObject` exposes it, and the client half sends it when it has a `DPoPSession` and requires a
+bound token. A server with DPoP off, a malformed value, or storage without `supportsCodeBinding`
+refuses it rather than issuing an unbound code. For pushed requests (RFC 9126) this package has no HTTP
+endpoint: the host calls `pushAuthorizationRequest(…dpopJkt:dpopHeaders:)` with every `DPoP` header, and
+passes the consumed request's `dpopJkt` into its `AuthorizationRequest`.
 
 **RFC 9207 is on the wire.** Every authorization redirect the handler writes carries `iss`, and the
 metadata publishes `authorization_response_iss_parameter_supported`. The client half checks it
@@ -171,7 +178,7 @@ must store the token every response returns. `OAuthServer(rotationPolicy: .reusa
 behaviour. The provider also serves RFC 7009 revocation (route
 `OAuthHTTPHandler.handleRevocationRequest` at `ServedCapabilities.revocation`; both token kinds, and
 revoking a refresh token ends the access tokens of its grant), and `revokeAllTokens(forSubject:)` ends
-everything one user holds. The SQLite schema is at 13, one way.
+everything one user holds. The SQLite schema is at 14, one way.
 
 Client credentials is on both halves, and on the provider it is **opt-in**. A deployment
 issues the grant only if it lists `.clientCredentials` in its `ServedCapabilities`; `.core`
@@ -197,9 +204,9 @@ let tokens = try await client.signIn { authorization in
 What the server sends is checked before it is shown: `https` verification URIs only, and a user
 code with no control or bidirectional-override characters to rewrite the terminal.
 
-**Tests and the gate.** 1027 tests as `swift test` counts them (five Swift Testing runs: 601, 8, 190, 46
-and 182; a parameterised test counts once), from a run on macOS made on 2026-12-15 on the tree of
-`1.0.0-rc.1`; the quality gate runs with no errors and no warnings.
+**Tests and the gate.** 1042 tests as `swift test` counts them (five Swift Testing runs: 615, 8, 190, 46
+and 183; a parameterised test counts once), from a run on macOS made on 2026-12-16 on the tree of
+`1.0.0-rc.2`; the quality gate runs with no errors and no warnings.
 
 **Linux.** Verified on Linux x86_64, Swift 6.4.3, at commit 320bd90 (the tree this release candidate
 is cut from, apart from this paragraph): the build has no warnings and 1021 tests pass, 6 skipped

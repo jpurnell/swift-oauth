@@ -44,8 +44,14 @@ Most of the work of an authorization server is declining things precisely.
   `.optional` or `.required`; under `.off` a `DPoP` header at the token endpoint is ignored and every
   token is a `Bearer`. Otherwise the token endpoint checks the proof (method, URL, freshness,
   algorithm, nonce) and binds the access token, and a public client's refresh token, to the proof's
-  key; a resource checks the proof with `validateAuthorizedRequest`. The optional `dpop_jkt`
-  authorization-request parameter (RFC 9449 section 10) is **not supported**.
+  key; a resource checks the proof with `validateAuthorizedRequest`.
+- **The code can be bound to a key** (`dpop_jkt`, RFC 9449 section 10). A code issued with it is
+  redeemed only by a proof from that key. It is refused, not ignored, by a server with DPoP off or by
+  storage whose `supportsCodeBinding` is false. A host serving pushed requests (section 10.1) calls
+  ``OAuthServer/pushAuthorizationRequest(clientId:redirectUri:scope:state:codeChallenge:codeChallengeMethod:dpopJkt:dpopHeaders:)``
+  with every `DPoP` header value, sends `DPoP-Nonce` when the error carries one, and passes the
+  consumed request's `dpopJkt` into the ``AuthorizationRequest`` it builds. Nothing else carries it
+  onto the code.
 - **RFC 9207 is on the wire.** Every authorization redirect the handler builds carries `iss`, and the
   metadata says `authorization_response_iss_parameter_supported: true`.
 - **A native client that holds a secret is registered public** (RFC 8252 section 8.5): the secret is
