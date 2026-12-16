@@ -13,6 +13,9 @@ Adds the one thing rc.1 listed as not supported: authorization code binding (`dp
 section 10). Additive. `swift package diagnose-api-breaking-changes v1.0.0-rc.1` over the five products
 reports no breaking changes (Swift 6.4.3, macOS).
 
+**Verified** at c993a4d: 1042 tests on macOS; on Linux x86_64 (Swift 6.4.3) no warnings, 1036 pass and
+6 are skipped (three ML-DSA verification, three https loopback).
+
 ### Added
 
 - `dpop_jkt` on `AuthorizationRequest`, `AuthorizationCode`, `PushedAuthorizationRequest`,
