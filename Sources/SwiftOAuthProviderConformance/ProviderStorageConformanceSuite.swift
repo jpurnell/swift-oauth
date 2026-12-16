@@ -1369,6 +1369,38 @@ public struct ProviderStorageConformanceSuite: Sendable {
         let introspected = try await store.introspectAccessToken(token: "at-bound")
         o.expect(introspected.confirmation?.keyThumbprint == thumbprint && introspected.tokenType == "DPoP",
                  "a bound access token did not introspect with cnf.jkt and token_type DPoP")
+        try await codeBinding(store, thumbprint: thumbprint, &o)
+    }
+
+    /// RFC 9449 section 10: a store that says it keeps a code's key must return it; one that does
+    /// not must refuse to take it on a pushed request rather than drop it.
+    private static func codeBinding(
+        _ store: any OAuthProviderStorage, thumbprint: String, _ o: inout Observation
+    ) async throws {
+        let uri = "urn:ietf:params:oauth:request_uri:bound"
+        func push() async throws {
+            try await store.savePushedRequest(
+                requestURI: uri, clientId: "c1", redirectUri: "https://app.example.com/cb",
+                scope: nil, state: nil, codeChallenge: nil, codeChallengeMethod: nil,
+                dpopJkt: thumbprint, expiresAt: future)
+        }
+        guard await store.supportsCodeBinding else {
+            // Read off the task's result rather than caught: the throw is the answer.
+            let attempt = await Task { try await push() }.result
+            var refused = false
+            if case .failure = attempt { refused = true }
+            o.expect(refused, "a store without code binding accepted a pushed request's key and dropped it")
+            return
+        }
+        try await store.saveAuthorizationCode(AuthorizationCode(
+            code: "code-bound", clientId: "c1", redirectUri: "https://app.example.com/cb",
+            scope: nil, codeChallenge: nil, codeChallengeMethod: nil, expiresAt: future,
+            createdAt: Date(), dpopJkt: thumbprint))
+        o.expect(try await store.consumeAuthorizationCode(code: "code-bound")?.dpopJkt == thumbprint,
+                 "a code's dpop_jkt was not returned")
+        try await push()
+        o.expect(try await store.consumePushedRequest(requestURI: uri, clientId: "c1")?.dpopJkt == thumbprint,
+                 "a pushed request's dpop_jkt was not returned")
     }
 
     private static func proofClaimIsAtomic(

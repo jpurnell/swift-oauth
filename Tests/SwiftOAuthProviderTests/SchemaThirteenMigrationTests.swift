@@ -70,7 +70,7 @@ struct SchemaThirteenMigrationTests {
 
         let store = try OAuthStorage(path: path)
 
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
         #expect(try Self.column(path, "SELECT name FROM pragma_table_info('refresh_tokens') WHERE name = 'key_thumbprint'") == ["key_thumbprint"])
         #expect(try Self.column(path, "SELECT name FROM pragma_table_info('clients') WHERE name = 'dpop_bound_access_tokens'") == ["dpop_bound_access_tokens"])
         // The pre-DPoP token is still there, and is not bound: it stays usable without a proof.
@@ -86,7 +86,7 @@ struct SchemaThirteenMigrationTests {
         let path = try Self.schemaTwelveDatabase()
         _ = try OAuthStorage(path: path)
         _ = try OAuthStorage(path: path)
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
         #expect(try Self.column(path, "SELECT COUNT(*) FROM pragma_table_info('refresh_tokens') WHERE name = 'key_thumbprint'") == ["1"])
     }
 
@@ -99,6 +99,6 @@ struct SchemaThirteenMigrationTests {
             subject: "alice", grantId: "g2", issuedAt: Date(), keyThumbprint: "thumb")
         let older = try OAuthStorage(path: path, schemaVersion: 12)
         #expect(try await older.getRefreshTokenInfo(token: "legacy")?.grantId == "g1")
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
     }
 }

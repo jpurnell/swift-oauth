@@ -429,6 +429,9 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
     /// This store records the binding on a refresh token and returns it.
     public var supportsDPoPBinding: Bool { true }
 
+    /// This store keeps `dpop_jkt` on codes and pushed requests.
+    public var supportsCodeBinding: Bool { true }
+
     /// A live refresh token's details, or `nil` if it is unknown, expired or revoked.
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
         try getRefreshTokenInfo(token: token, now: Date())
@@ -677,6 +680,24 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
         codeChallengeMethod: String?,
         expiresAt: Date
     ) throws {
+        try savePushedRequest(
+            requestURI: requestURI, clientId: clientId, redirectUri: redirectUri, scope: scope,
+            state: state, codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+            dpopJkt: nil, expiresAt: expiresAt)
+    }
+
+    /// Stores a pushed request naming a DPoP key — RFC 9449 section 10.1.
+    public func savePushedRequest(
+        requestURI: String,
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        state: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        dpopJkt: String?,
+        expiresAt: Date
+    ) throws {
         let key = OAuthStorage.sha256Hex(requestURI)
         guard pushedRequests[key] == nil else {
             throw OAuthStorageError.databaseError("Execution failed: UNIQUE constraint failed: pushed_requests")
@@ -685,7 +706,8 @@ public actor InMemoryOAuthStorage: OAuthProviderStorage {
             clientId: clientId,
             request: PushedAuthorizationRequest(
                 redirectUri: redirectUri, scope: scope, state: state,
-                codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod),
+                codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+                dpopJkt: dpopJkt),
             consumed: false, expiresAt: expiresAt)
     }
 

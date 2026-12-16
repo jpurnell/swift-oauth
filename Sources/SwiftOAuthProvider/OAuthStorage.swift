@@ -172,7 +172,7 @@ public actor OAuthStorage {
     /// token was exchanged for, which the refresh grace window reads; version 13 added
     /// `refresh_tokens.key_thumbprint`, the DPoP key a public client's refresh token is bound to,
     /// and `clients.dpop_bound_access_tokens`, RFC 9449 section 5.2.
-    public static let currentSchemaVersion = 13
+    public static let currentSchemaVersion = 14
 
     /// Static helper to initialize database schema (runs before actor isolation)
     ///
@@ -541,6 +541,16 @@ public actor OAuthStorage {
             }
         }
 
+        // Version 14: RFC 9449 section 10 — the key an authorization request named. Nullable, so
+        // a build that expects schema 13 reads this database unharmed. NULL is an unbound code.
+        if version < 14 && targetVersion >= 14 {
+            for table in ["authorization_codes", "pushed_requests"] {
+                if try !columnExists(db: db, table: table, column: "dpop_jkt") {
+                    try executeStatic(db: db, sql: "ALTER TABLE \(table) ADD COLUMN dpop_jkt TEXT")
+                }
+            }
+        }
+
         if version < targetVersion {
             try executeStatic(db: db, sql: "PRAGMA user_version = \(targetVersion)")
         }
@@ -779,8 +789,8 @@ public actor OAuthStorage {
         try execute("""
             INSERT OR REPLACE INTO authorization_codes
             (code, client_id, redirect_uri, scope, code_challenge, code_challenge_method,
-             expires_at, created_at, consumed, audience, subject)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+             expires_at, created_at, consumed, audience, subject, dpop_jkt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
         """, parameters: [
             code.code,
             code.clientId,
@@ -791,7 +801,8 @@ public actor OAuthStorage {
             code.expiresAt.timeIntervalSince1970,
             code.createdAt.timeIntervalSince1970,
             code.audience?.absoluteString as Any,
-            code.subject as Any
+            code.subject as Any,
+            code.dpopJkt as Any
         ])
     }
 
@@ -1381,15 +1392,33 @@ public actor OAuthStorage {
         codeChallengeMethod: String?,
         expiresAt: Date
     ) throws {
+        try savePushedRequest(
+            requestURI: requestURI, clientId: clientId, redirectUri: redirectUri, scope: scope,
+            state: state, codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+            dpopJkt: nil, expiresAt: expiresAt)
+    }
+
+    /// Stores a pushed request naming a DPoP key — RFC 9449 section 10.1.
+    public func savePushedRequest(
+        requestURI: String,
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        state: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        dpopJkt: String?,
+        expiresAt: Date
+    ) throws {
         try execute("""
             INSERT INTO pushed_requests
             (request_uri_hash, client_id, redirect_uri, scope, state, code_challenge,
-             code_challenge_method, consumed, expires_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+             code_challenge_method, consumed, expires_at, created_at, dpop_jkt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
         """, parameters: [
             hashToken(requestURI), clientId, redirectUri, scope as Any, state as Any,
             codeChallenge as Any, codeChallengeMethod as Any,
-            expiresAt.timeIntervalSince1970, Date().timeIntervalSince1970
+            expiresAt.timeIntervalSince1970, Date().timeIntervalSince1970, dpopJkt as Any
         ])
     }
 
@@ -1416,7 +1445,7 @@ public actor OAuthStorage {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         let sql = """
-            SELECT redirect_uri, scope, state, code_challenge, code_challenge_method
+            SELECT redirect_uri, scope, state, code_challenge, code_challenge_method, dpop_jkt
             FROM pushed_requests
             WHERE request_uri_hash = ? AND client_id = ? AND consumed = 0 AND expires_at > ?
         """
@@ -1434,7 +1463,8 @@ public actor OAuthStorage {
             scope: sqlite3_column_text(stmt, 1).map { String(cString: $0) },
             state: sqlite3_column_text(stmt, 2).map { String(cString: $0) },
             codeChallenge: sqlite3_column_text(stmt, 3).map { String(cString: $0) },
-            codeChallengeMethod: sqlite3_column_text(stmt, 4).map { String(cString: $0) })
+            codeChallengeMethod: sqlite3_column_text(stmt, 4).map { String(cString: $0) },
+            dpopJkt: sqlite3_column_text(stmt, 5).map { String(cString: $0) })
 
         try execute(
             "UPDATE pushed_requests SET consumed = 1 WHERE request_uri_hash = ?",
@@ -1655,6 +1685,9 @@ public actor OAuthStorage {
 
     /// This store records the binding on a refresh token and returns it.
     public var supportsDPoPBinding: Bool { true }
+
+    /// This store keeps `dpop_jkt` on codes and pushed requests.
+    public var supportsCodeBinding: Bool { true }
 
     /// Gets refresh token info if valid
     public func getRefreshTokenInfo(token: String) throws -> RefreshTokenInfo? {
@@ -2139,6 +2172,9 @@ public actor OAuthStorage {
         // Column 10 is the subject added in schema 9; NULL for a code granted with nobody named.
         let subject = sqlite3_column_text(stmt, 10).map { String(cString: $0) }
 
+        // Column 11 is the key binding added in schema 14; NULL for an unbound code.
+        let dpopJkt = sqlite3_column_text(stmt, 11).map { String(cString: $0) }
+
         return AuthorizationCode(
             code: code,
             clientId: clientId,
@@ -2149,7 +2185,8 @@ public actor OAuthStorage {
             expiresAt: expiresAt,
             createdAt: createdAt,
             audience: audience,
-            subject: subject
+            subject: subject,
+            dpopJkt: dpopJkt
         )
     }
 }

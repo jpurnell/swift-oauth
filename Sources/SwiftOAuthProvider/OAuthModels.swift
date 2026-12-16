@@ -444,6 +444,11 @@ public struct AuthorizationCode: Codable, Sendable, Equatable {
     /// answer `sub`. `nil` when the deployment did not say who approved.
     public let subject: String?
 
+    /// The thumbprint of the key the authorization request named — RFC 9449 section 10.
+    ///
+    /// A code carrying one is redeemed only by a token request proved with that key.
+    public let dpopJkt: String?
+
     /// Whether this code has expired
     public var isExpired: Bool {
         isExpired(at: Date())
@@ -480,6 +485,40 @@ public struct AuthorizationCode: Codable, Sendable, Equatable {
         audience: URL? = nil,
         subject: String? = nil
     ) {
+        self.init(
+            code: code, clientId: clientId, redirectUri: redirectUri, scope: scope,
+            codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+            expiresAt: expiresAt, createdAt: createdAt, audience: audience, subject: subject,
+            dpopJkt: nil)
+    }
+
+    /// Creates an authorization code bound to a DPoP key — RFC 9449 section 10.
+    /// - Parameters:
+    ///   - code: The code value
+    ///   - clientId: Client that requested this code
+    ///   - redirectUri: Redirect URI from the request
+    ///   - scope: Requested scope
+    ///   - codeChallenge: PKCE code challenge
+    ///   - codeChallengeMethod: PKCE method
+    ///   - expiresAt: Expiration time
+    ///   - createdAt: Creation time
+    ///   - audience: The resource this code will mint a token for — RFC 8707.
+    ///   - subject: Who approved the request.
+    ///   - dpopJkt: The thumbprint of the only key that may redeem the code, or `nil`.
+    public init(
+        code: String,
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        expiresAt: Date,
+        createdAt: Date,
+        audience: URL? = nil,
+        subject: String? = nil,
+        dpopJkt: String?
+    ) {
+        self.dpopJkt = dpopJkt
         self.code = code
         self.clientId = clientId
         self.redirectUri = redirectUri
@@ -505,6 +544,7 @@ public struct AuthorizationCode: Codable, Sendable, Equatable {
         case audience
         case expiresAt = "expires_at"
         case createdAt = "created_at"
+        case dpopJkt = "dpop_jkt"
     }
 }
 
@@ -594,12 +634,25 @@ public struct PushedAuthorizationRequest: Sendable, Equatable {
     public let codeChallenge: String?
     /// How the challenge was derived.
     public let codeChallengeMethod: String?
+    /// The thumbprint of the key the client will redeem the code with — RFC 9449 section 10.1.
+    public let dpopJkt: String?
 
     /// Creates a pushed request.
     public init(
         redirectUri: String, scope: String?, state: String?,
         codeChallenge: String?, codeChallengeMethod: String?
     ) {
+        self.init(
+            redirectUri: redirectUri, scope: scope, state: state,
+            codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod, dpopJkt: nil)
+    }
+
+    /// Creates a pushed request naming a DPoP key.
+    public init(
+        redirectUri: String, scope: String?, state: String?,
+        codeChallenge: String?, codeChallengeMethod: String?, dpopJkt: String?
+    ) {
+        self.dpopJkt = dpopJkt
         self.redirectUri = redirectUri
         self.scope = scope
         self.state = state

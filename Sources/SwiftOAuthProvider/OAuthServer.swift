@@ -1217,6 +1217,9 @@ public actor OAuthServer {
         // client's is still reported as that — and before a code exists.
         _ = try wholeSeconds(of: .authorizationCode)
 
+        // RFC 9449 §10. Checked again here: the consent form passed through the browser.
+        try await refuseIfCodeCannotBeBound(request.dpopJkt)
+
         // Generate authorization code
         let code = TokenGenerator.generateAuthorizationCode()
         let now = clock()
@@ -1244,7 +1247,8 @@ public actor OAuthServer {
             expiresAt: now.addingTimeInterval(authorizationCodeLifetime),
             createdAt: now,
             audience: audience,
-            subject: subject
+            subject: subject,
+            dpopJkt: request.dpopJkt
         )
 
         try await storage.saveAuthorizationCode(authCode)
@@ -1285,6 +1289,8 @@ public actor OAuthServer {
         // Refused here, before the user sees a consent page for a grant that cannot be
         // issued: a scope beyond the client's ceiling, or none named with no default to use.
         _ = try authorizationScope(request.scope, for: client)
+
+        try await refuseIfCodeCannotBeBound(request.dpopJkt)
 
         return client
     }
@@ -1408,6 +1414,7 @@ public actor OAuthServer {
             verifier: request.codeVerifier,
             challenge: codeChallenge,
             methodName: authCode.codeChallengeMethod)
+        try checkCodeBinding(authCode, request: request)
 
         // Get client to check grant types
         guard let client = try await storage.getClient(clientId: request.clientId) else {
@@ -2444,6 +2451,10 @@ public struct AuthorizationRequest: Sendable {
     /// going to succeed.
     public let resource: String?
 
+    /// The `dpop_jkt` parameter — RFC 9449 section 10: the thumbprint of the key that alone may
+    /// redeem the code.
+    public let dpopJkt: String?
+
     /// Creates a new authorization request
     public init(
         responseType: String,
@@ -2455,6 +2466,25 @@ public struct AuthorizationRequest: Sendable {
         codeChallengeMethod: String?,
         resource: String? = nil
     ) {
+        self.init(
+            responseType: responseType, clientId: clientId, redirectUri: redirectUri, scope: scope,
+            state: state, codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+            resource: resource, dpopJkt: nil)
+    }
+
+    /// Creates an authorization request naming a DPoP key — RFC 9449 section 10.
+    public init(
+        responseType: String,
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        state: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        resource: String? = nil,
+        dpopJkt: String?
+    ) {
+        self.dpopJkt = dpopJkt
         self.responseType = responseType
         self.clientId = clientId
         self.redirectUri = redirectUri

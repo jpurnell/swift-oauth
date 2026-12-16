@@ -406,6 +406,25 @@ public protocol OAuthProviderStorage: Sendable {
         expiresAt: Date
     ) async throws
 
+    /// ``savePushedRequest(requestURI:clientId:redirectUri:scope:state:codeChallenge:codeChallengeMethod:expiresAt:)``
+    /// with the DPoP key the request named. The default throws when `dpopJkt` is not `nil`,
+    /// rather than dropping it.
+    func savePushedRequest(
+        requestURI: String,
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        state: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        dpopJkt: String?,
+        expiresAt: Date
+    ) async throws
+
+    /// Whether this store keeps ``AuthorizationCode/dpopJkt`` and
+    /// ``PushedAuthorizationRequest/dpopJkt`` — RFC 9449 section 10.
+    var supportsCodeBinding: Bool { get async }
+
     /// Returns what was pushed and spends it; `nil` if the reference is unknown, expired,
     /// spent, or another client's — one answer for all four.
     func consumePushedRequest(requestURI: String, clientId: String) async throws -> PushedAuthorizationRequest?
@@ -533,6 +552,24 @@ extension OAuthProviderStorage {
         try await saveRefreshToken(
             token: token, clientId: clientId, scope: scope, expiresAt: expiresAt,
             subject: subject, grantId: grantId, issuedAt: issuedAt)
+    }
+
+    /// Default: `false`. A store opts in by overriding this, and by keeping what it is given.
+    public var supportsCodeBinding: Bool { get async { false } }
+
+    /// Default: forwards a request that names no key, and throws for one that does.
+    public func savePushedRequest(
+        requestURI: String, clientId: String, redirectUri: String, scope: String?, state: String?,
+        codeChallenge: String?, codeChallengeMethod: String?, dpopJkt: String?, expiresAt: Date
+    ) async throws {
+        guard dpopJkt == nil else {
+            throw OAuthStorageError.databaseError(
+                "This storage cannot record a DPoP key on a pushed request.")
+        }
+        try await savePushedRequest(
+            requestURI: requestURI, clientId: clientId, redirectUri: redirectUri, scope: scope,
+            state: state, codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod,
+            expiresAt: expiresAt)
     }
 
     /// Default: `false`. A store opts in by overriding this, and by recording what it is given.

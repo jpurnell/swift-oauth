@@ -69,7 +69,7 @@ struct SchemaTwelveMigrationTests {
 
         _ = try OAuthStorage(path: path)
 
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
         #expect(try Self.column(path, "SELECT name FROM pragma_table_info('refresh_tokens') WHERE name = 'replaced_by'") == ["replaced_by"])
         #expect(try Self.column(path, "SELECT replaced_by FROM refresh_tokens ORDER BY token_hash") == [nil, nil])
     }
@@ -79,7 +79,7 @@ struct SchemaTwelveMigrationTests {
         let path = try Self.schemaElevenDatabase(token: "spent", successor: "live")
         _ = try OAuthStorage(path: path)
         _ = try OAuthStorage(path: path)
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
         #expect(try Self.column(path, "SELECT COUNT(*) FROM pragma_table_info('refresh_tokens') WHERE name = 'replaced_by'") == ["1"])
     }
 
@@ -107,6 +107,6 @@ struct SchemaTwelveMigrationTests {
         // The older build asks for 11 and finds 12: it must open, and see its rows.
         let older = try OAuthStorage(path: path, schemaVersion: 11)
         #expect(try await older.getRefreshTokenInfo(token: "live")?.grantId == "g1")
-        #expect(try Self.column(path, "PRAGMA user_version") == ["13"])
+        #expect(try Self.column(path, "PRAGMA user_version") == ["14"])
     }
 }
