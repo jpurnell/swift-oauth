@@ -46,6 +46,8 @@ public struct RequestObject: Sendable, Equatable {
     public let codeChallenge: String?
     /// How that challenge was derived.
     public let codeChallengeMethod: String?
+    /// The `dpop_jkt` claim — RFC 9449 section 10 — when the object carries one.
+    public let dpopJkt: String?
 
     /// The `typ` of a request object — RFC 9101 §10.8, registered in §9.4.1.
     public static let type = "oauth-authz-req+jwt"
@@ -125,12 +127,17 @@ public struct RequestObject: Sendable, Equatable {
             throw Failure.missingRedirectURI
         }
 
+        // A claim of the wrong type is refused, not read as absent: absent means unbound.
+        let dpopJkt = claims["dpop_jkt"] as? String
+        guard claims["dpop_jkt"] == nil || dpopJkt != nil else { throw Failure.malformedClaims }
+
         return RequestObject(
             redirectUri: redirectUri,
             scope: claims["scope"] as? String,
             state: claims["state"] as? String,
             responseType: claims["response_type"] as? String,
             codeChallenge: claims["code_challenge"] as? String,
-            codeChallengeMethod: claims["code_challenge_method"] as? String)
+            codeChallengeMethod: claims["code_challenge_method"] as? String,
+            dpopJkt: dpopJkt)
     }
 }

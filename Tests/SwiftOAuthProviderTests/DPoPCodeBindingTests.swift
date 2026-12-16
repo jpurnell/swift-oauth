@@ -123,6 +123,149 @@ struct DPoPCodeBindingTests {
         return [early?.code, atIssue?.code]
     }
 
+    // MARK: HTTP and the consent page
+
+    static func hiddenFields(_ html: String) -> [String: String] {
+        var fields: [String: String] = [:]
+        for match in html.matches(of: /<input type="hidden" name="([a-z_]+)" value="([^"]*)">/) {
+            fields[String(match.1)] = String(match.2)
+        }
+        return fields
+    }
+
+    /// `GET /authorize`, approve the page as a browser would, and return the code.
+    static func consent(_ rig: Endpoint.Rig, jkt: String) async throws -> (code: String, verifier: String) {
+        let verifier = PKCE.generateCodeVerifier()
+        let challenge = try PKCE.generateCodeChallenge(verifier: verifier, method: .s256)
+        let page = await rig.handler.handleAuthorizationRequest(queryParams: [
+            "response_type": "code", "client_id": rig.clientId, "redirect_uri": redirect,
+            "scope": "read", "code_challenge": challenge, "code_challenge_method": "S256",
+            "dpop_jkt": jkt
+        ])
+        #expect(page.statusCode == 200, "\(page.body)")
+        var form = hiddenFields(page.body)
+        form["action"] = "approve"
+        let approved = await rig.handler.handleConsentSubmission(formParams: form, subject: "alice")
+        let location = try #require(approved.headers["Location"])
+        let items = try #require(URLComponents(string: location)?.queryItems)
+        return (try #require(items.first { $0.name == "code" }?.value), verifier)
+    }
+
+    @Test("dpop_jkt survives the consent page: the named key redeems, another does not")
+    func throughConsent() async throws {
+        let rig = try await Endpoint.rig(mode: .optional)
+        let key = try ECDSAP384Signer.generate()
+        let jkt = try Self.thumbprint(key)
+        let stolen = try await Self.consent(rig, jkt: jkt)
+        #expect(try await Self.redeem(rig, stolen, key: try ECDSAP384Signer.generate()).statusCode == 400)
+        let grant = try await Self.consent(rig, jkt: jkt)
+        let response = try await Self.redeem(rig, grant, key: key)
+        #expect(response.statusCode == 200, "\(response.body)")
+    }
+
+    // MARK: Request objects
+
+    static func requestObject(_ extra: [String: Any]) throws -> RequestObject {
+        let signer = try ECDSAP384Signer.generate()
+        var claims: [String: Any] = [
+            "iss": "client-1", "aud": Endpoint.issuer, "client_id": "client-1", "redirect_uri": redirect
+        ]
+        claims.merge(extra) { _, new in new }
+        let token = try CompactJWS.sign(
+            payload: try JSONSerialization.data(withJSONObject: claims), using: signer, type: RequestObject.type)
+        return try RequestObject.verify(
+            token, clientId: "client-1", issuer: Endpoint.issuer,
+            using: try KeyRing([signer.publicKey]), now: Date())
+    }
+
+    @Test("A request object's dpop_jkt is read, and one that is not a string is refused")
+    func requestObjectClaim() throws {
+        #expect(try Self.requestObject(["dpop_jkt": "thumb"]).dpopJkt == "thumb")
+        #expect(try Self.requestObject([:]).dpopJkt == nil)
+        #expect(throws: (any Error).self) { _ = try Self.requestObject(["dpop_jkt": 7]) }
+    }
+
+    // MARK: Pushed requests
+
+    static let parURL = URL(string: "https://auth.example.com/par") ?? URL(fileURLWithPath: "/")
+
+    static func parRig(_ kind: StoreKind = .inMemory, mode: DPoPPolicy.Mode = .optional) async throws -> Endpoint.Rig {
+        try await Endpoint.rig(kind, mode: mode, pushedEndpoint: parURL.absoluteString)
+    }
+
+    static func push(_ rig: Endpoint.Rig, jkt: String?, proofs: [String]) async throws -> (request: PushedAuthorizationRequest, verifier: String) {
+        let verifier = PKCE.generateCodeVerifier()
+        let challenge = try PKCE.generateCodeChallenge(verifier: verifier, method: .s256)
+        let pushed = try await rig.server.pushAuthorizationRequest(
+            clientId: rig.clientId, redirectUri: redirect, scope: "read", state: nil,
+            codeChallenge: challenge, codeChallengeMethod: "S256", dpopJkt: jkt, dpopHeaders: proofs)
+        let request = try await rig.server.consumePushedRequest(
+            requestURI: pushed.requestURI, clientId: rig.clientId)
+        return (request, verifier)
+    }
+
+    static func parProof(_ key: ECDSAP384Signer) throws -> String {
+        try Endpoint.proof(key, url: parURL)
+    }
+
+    @Test("A key named by parameter or by proof is kept and redeems the code", arguments: StoreKind.allCases)
+    func pushedBinds(store kind: StoreKind) async throws {
+        let rig = try await Self.parRig(kind)
+        let key = try ECDSAP384Signer.generate()
+        let jkt = try Self.thumbprint(key)
+        let ways: [(String?, [String])] = [(jkt, []), (nil, [try Self.parProof(key)]), (jkt, [try Self.parProof(key)])]
+        for (parameter, proofs) in ways {
+            let (pushed, verifier) = try await Self.push(rig, jkt: parameter, proofs: proofs)
+            #expect(pushed.dpopJkt == jkt)
+            // What a host does: build the authorization request from the pushed one.
+            let issued = try await rig.server.handleAuthorizationRequest(
+                AuthorizationRequest(
+                    responseType: "code", clientId: rig.clientId, redirectUri: pushed.redirectUri,
+                    scope: pushed.scope, state: pushed.state, codeChallenge: pushed.codeChallenge,
+                    codeChallengeMethod: pushed.codeChallengeMethod, dpopJkt: pushed.dpopJkt),
+                subject: "alice")
+            let response = try await Self.redeem(rig, (issued.code, verifier), key: key)
+            #expect(response.statusCode == 200, "\(response.body)")
+        }
+    }
+
+    @Test("A parameter and a proof naming different keys are refused")
+    func pushedMismatch() async throws {
+        let rig = try await Self.parRig()
+        let other = try Self.thumbprint(try ECDSAP384Signer.generate())
+        let proof = try Self.parProof(try ECDSAP384Signer.generate())
+        await #expect(throws: DPoPProofError.self) {
+            _ = try await Self.push(rig, jkt: other, proofs: [proof])
+        }
+    }
+
+    @Test("Two headers, a replayed proof and a proof for the token URL are refused")
+    func pushedBadProofs() async throws {
+        let rig = try await Self.parRig()
+        let key = try ECDSAP384Signer.generate()
+        let proof = try Self.parProof(key)
+        await #expect(throws: DPoPProofError.self) {
+            _ = try await Self.push(rig, jkt: nil, proofs: [proof, try Self.parProof(key)])
+        }
+        _ = try await Self.push(rig, jkt: nil, proofs: [proof])
+        await #expect(throws: DPoPProofError.self) {
+            _ = try await Self.push(rig, jkt: nil, proofs: [proof])
+        }
+        let wrongURL = try Endpoint.proof(key)
+        await #expect(throws: DPoPProofError.self) {
+            _ = try await Self.push(rig, jkt: nil, proofs: [wrongURL])
+        }
+    }
+
+    @Test("A server with DPoP off refuses a pushed proof rather than ignoring it")
+    func pushedOff() async throws {
+        let rig = try await Self.parRig(mode: .off)
+        let proof = try Self.parProof(try ECDSAP384Signer.generate())
+        await #expect(throws: OAuthError.self) {
+            _ = try await Self.push(rig, jkt: nil, proofs: [proof])
+        }
+    }
+
     // MARK: Conformance
 
     @Test("The suite passes both stores and fails one that claims the binding and drops it")

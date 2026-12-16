@@ -29,12 +29,14 @@ struct DPoPTokenEndpointTests {
         maximumTrackedProofs: Int = 100_000,
         confidential: Bool = false,
         clientRequiresBinding: Bool = false,
+        pushedEndpoint: String? = nil,
         storage override: (any OAuthProviderStorage)? = nil
     ) async throws -> Rig {
         let storage = try override ?? kind.makeStore()
         let served = try ServedCapabilities(
             grantTypes: [.authorizationCode, .refreshToken, .clientCredentials],
-            clientAuthenticationMethods: [.clientSecretBasic, .clientSecretPost, .none])
+            clientAuthenticationMethods: [.clientSecretBasic, .clientSecretPost, .none],
+            pushedAuthorizationRequest: pushedEndpoint)
         let server = OAuthServer(
             storage: storage, issuer: issuer, scopesSupported: ["read", "write"], served: served,
             resourceIdentity: .colocated,

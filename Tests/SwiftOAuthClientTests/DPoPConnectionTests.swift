@@ -69,6 +69,23 @@ struct DPoPConnectionTests {
             authorizationCode: "code", verifier: "verifier", redirectURI: "https://app.example/cb")
     }
 
+    // MARK: Code binding
+
+    @Test("The authorization URL names the session's key only when binding is required")
+    func authorizationURLNamesTheKey() async throws {
+        let session = try DPoPSession()
+        func named(_ session: DPoPSession?, requireBinding: Bool) async -> [String] {
+            let url = await connection(
+                DPoPScriptedTransport([]), session: session, requireBinding: requireBinding
+            ).authorizationURL(state: "s", challenge: "c", redirectURI: "https://app.example/cb")
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            return items.filter { $0.name == "dpop_jkt" }.compactMap(\.value)
+        }
+        #expect(await named(session, requireBinding: true) == [session.keyThumbprint])
+        #expect(await named(session, requireBinding: false) == [])
+        #expect(await named(nil, requireBinding: true) == [])
+    }
+
     // MARK: Proofs
 
     @Test("A proof for a resource names the token it accompanies")

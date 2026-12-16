@@ -119,6 +119,10 @@ public struct ConsentPage: Sendable {
     /// token endpoint — or worse, succeeds with no audience under a permissive policy.
     public let resource: String?
 
+    /// The `dpop_jkt` to carry through the form — RFC 9449 section 10. Dropped here, the user's
+    /// approval issues an unbound code.
+    public let dpopJkt: String?
+
     /// A field for the approver to sign in on this page, or `nil` for none (the default).
     public let signIn: ConsentSignIn?
 
@@ -147,6 +151,40 @@ public struct ConsentPage: Sendable {
         resource: String? = nil,
         signIn: ConsentSignIn? = nil
     ) {
+        self.init(
+            clientName: clientName, clientId: clientId, scope: scope, redirectUri: redirectUri,
+            state: state, csrfToken: csrfToken, codeChallenge: codeChallenge,
+            codeChallengeMethod: codeChallengeMethod, resource: resource, signIn: signIn, dpopJkt: nil)
+    }
+
+    /// Creates a consent page that carries a `dpop_jkt` through the form.
+    ///
+    /// - Parameters:
+    ///   - clientName: Display name of the requesting application
+    ///   - clientId: Client identifier
+    ///   - scope: Requested scopes (space-separated)
+    ///   - redirectUri: Where to redirect after consent
+    ///   - state: OAuth state parameter
+    ///   - csrfToken: Token for form protection
+    ///   - codeChallenge: PKCE challenge
+    ///   - codeChallengeMethod: PKCE method
+    ///   - resource: The resource indicator to carry through the form — RFC 8707
+    ///   - signIn: A field asking the approver for a secret, or `nil` for none
+    ///   - dpopJkt: The key the authorization request named, or `nil`
+    public init(
+        clientName: String,
+        clientId: String,
+        scope: String?,
+        redirectUri: String,
+        state: String?,
+        csrfToken: String,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        resource: String? = nil,
+        signIn: ConsentSignIn? = nil,
+        dpopJkt: String?
+    ) {
+        self.dpopJkt = dpopJkt
         self.clientName = clientName
         self.clientId = clientId
         self.scope = scope
@@ -172,6 +210,7 @@ public struct ConsentPage: Sendable {
         let escapedCodeChallenge = codeChallenge.map { escapeHTML($0) }
         let escapedCodeChallengeMethod = codeChallengeMethod.map { escapeHTML($0) }
         let escapedResource = resource.map { escapeHTML($0) }
+        let escapedDpopJkt = dpopJkt.map { escapeHTML($0) }
 
         let scopeItems = (scope ?? "")
             .split(separator: " ")
@@ -378,6 +417,7 @@ public struct ConsentPage: Sendable {
                     \(escapedCodeChallenge.map { "<input type=\"hidden\" name=\"code_challenge\" value=\"\($0)\">" } ?? "")
                     \(escapedCodeChallengeMethod.map { "<input type=\"hidden\" name=\"code_challenge_method\" value=\"\($0)\">" } ?? "")
                     \(escapedResource.map { "<input type=\"hidden\" name=\"resource\" value=\"\($0)\">" } ?? "")
+                    \(escapedDpopJkt.map { "<input type=\"hidden\" name=\"dpop_jkt\" value=\"\($0)\">" } ?? "")
 
                     \(signInHTML)
 

@@ -174,7 +174,8 @@ public struct OAuthHTTPHandler: Sendable {
             state: queryParams["state"],
             codeChallenge: queryParams["code_challenge"],
             codeChallengeMethod: queryParams["code_challenge_method"],
-            resource: queryParams["resource"]
+            resource: queryParams["resource"],
+            dpopJkt: queryParams["dpop_jkt"]
         )
 
         do {
@@ -198,7 +199,8 @@ public struct OAuthHTTPHandler: Sendable {
                 codeChallenge: request.codeChallenge,
                 codeChallengeMethod: request.codeChallengeMethod,
                 resource: request.resource,
-                signIn: signIn
+                signIn: signIn,
+                dpopJkt: request.dpopJkt
             )
 
             return OAuthHTTPResponse(
@@ -328,7 +330,8 @@ public struct OAuthHTTPHandler: Sendable {
             state: state,
             codeChallenge: formParams["code_challenge"],
             codeChallengeMethod: formParams["code_challenge_method"],
-            resource: formParams["resource"]
+            resource: formParams["resource"],
+            dpopJkt: formParams["dpop_jkt"]
         )
 
         do {

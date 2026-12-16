@@ -136,13 +136,19 @@ extension OAuthServer {
     /// - Throws: ``DPoPProofError`` for a bad proof, a replay, or a missing nonce;
     ///   `OAuthError.temporarilyUnavailable(_:)` when the replay table is full.
     func verifyTokenEndpointProof(dpopHeaders: [String]) async throws -> String? {
+        try await verifyProof(dpopHeaders: dpopHeaders, url: tokenEndpointURL)
+    }
+
+    /// ``verifyTokenEndpointProof(dpopHeaders:)`` for a `POST` to `url`: the token endpoint, or
+    /// the pushed authorization request endpoint (RFC 9449 section 10.1).
+    func verifyProof(dpopHeaders: [String], url: URL) async throws -> String? {
         guard dpop.mode != .off else { return nil }
         guard dpopHeaders.count <= 1 else {
             throw DPoPProofError.invalidProof("More than one DPoP header.")
         }
         guard let proof = dpopHeaders.first else { return nil }
         let now = clock()
-        let verified = try checkDPoPProof(proof, method: "POST", url: tokenEndpointURL, now: now)
+        let verified = try checkDPoPProof(proof, method: "POST", url: url, now: now)
         if let nonces = dpop.nonces {
             // Absent or not ours: the proof is not spent, and the answer carries a nonce that is.
             guard let presented = verified.nonce, try await nonces.accepts(presented, now: now) else {

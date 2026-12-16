@@ -163,6 +163,12 @@ public actor OAuthConnection {
         if let resource = configuration.resourceParameter {
             components?.queryItems?.append(URLQueryItem(name: "resource", value: resource))
         }
+        // RFC 9449 section 10: name the key the code must be redeemed with. Only when a bound
+        // token is required: a caller accepting Bearer may be talking to a server with DPoP off,
+        // which refuses a key it cannot bind to.
+        if let dpop, requireBinding {
+            components?.queryItems?.append(URLQueryItem(name: "dpop_jkt", value: dpop.keyThumbprint))
+        }
         return components?.url ?? configuration.authorizationEndpoint
     }
 

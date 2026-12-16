@@ -48,4 +48,55 @@ extension OAuthServer {
             throw OAuthError.invalidGrant(nil)
         }
     }
+
+    /// Accepts a pushed authorization request that names a DPoP key — RFC 9449 section 10.1.
+    ///
+    /// The key may be named by the `dpop_jkt` parameter, by a `DPoP` proof on the pushed request,
+    /// or both, in which case they must agree. A host passes **every** `DPoP` header value, after
+    /// authenticating the client, and builds the ``AuthorizationRequest`` from the consumed
+    /// request with its ``PushedAuthorizationRequest/dpopJkt``: nothing else carries it onto the
+    /// code.
+    ///
+    /// - Parameters:
+    ///   - clientId: The client pushing the request
+    ///   - redirectUri: Redirect URI
+    ///   - scope: Requested scope
+    ///   - state: The client's opaque state
+    ///   - codeChallenge: PKCE challenge
+    ///   - codeChallengeMethod: PKCE method
+    ///   - dpopJkt: The `dpop_jkt` parameter, or `nil`
+    ///   - dpopHeaders: Every `DPoP` header value on the request
+    /// - Returns: The reference and its lifetime.
+    /// - Throws: ``DPoPProofError`` for a bad or replayed proof, a key that does not match
+    ///   `dpop_jkt`, or a missing nonce (send its value as `DPoP-Nonce`); `OAuthError` when this
+    ///   server cannot bind a code; `OAuthStorageError` if it cannot be stored.
+    public func pushAuthorizationRequest(
+        clientId: String,
+        redirectUri: String,
+        scope: String?,
+        state: String?,
+        codeChallenge: String?,
+        codeChallengeMethod: String?,
+        dpopJkt: String?,
+        dpopHeaders: [String]
+    ) async throws -> PushedAuthorizationResponse {
+        var named = dpopJkt
+        if !dpopHeaders.isEmpty {
+            guard dpop.mode != .off else {
+                throw OAuthError.invalidRequest("This server does not issue DPoP-bound tokens.")
+            }
+            guard let endpoint = served.pushedAuthorizationRequest, let url = URL(string: endpoint) else {
+                throw OAuthError.serverError("This server names no pushed authorization request endpoint.")
+            }
+            let proved = try await verifyProof(dpopHeaders: dpopHeaders, url: url)
+            if let dpopJkt, let proved, !constantTimeEqual(dpopJkt, proved) {
+                throw DPoPProofError.invalidProof("The proof's key is not the one dpop_jkt names.")
+            }
+            named = proved
+        }
+        try await refuseIfCodeCannotBeBound(named)
+        return try await storePushedRequest(
+            clientId: clientId, redirectUri: redirectUri, scope: scope, state: state,
+            codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod, dpopJkt: named)
+    }
 }

@@ -76,7 +76,8 @@ public actor OAuthServer {
     private let scopesSupported: [String]?
 
     /// What this deployment actually serves, as opposed to what this package implements.
-    private let served: ServedCapabilities
+    // Not `private`: the pushed endpoint's proof check is in `DPoPCodeBinding.swift`.
+    let served: ServedCapabilities
 
     /// Who this deployment is, as a protected resource.
     private let resourceIdentity: ResourceIdentity
@@ -544,6 +545,15 @@ public actor OAuthServer {
         codeChallenge: String?,
         codeChallengeMethod: String?
     ) async throws -> PushedAuthorizationResponse {
+        try await storePushedRequest(
+            clientId: clientId, redirectUri: redirectUri, scope: scope, state: state,
+            codeChallenge: codeChallenge, codeChallengeMethod: codeChallengeMethod, dpopJkt: nil)
+    }
+
+    func storePushedRequest(
+        clientId: String, redirectUri: String, scope: String?, state: String?,
+        codeChallenge: String?, codeChallengeMethod: String?, dpopJkt: String?
+    ) async throws -> PushedAuthorizationResponse {
         // §2.2 requires this URN form, so a server can tell a pushed reference from any other
         // URI a client might hand it — including one pointing somewhere it should not fetch.
         let requestURI = "urn:ietf:params:oauth:request_uri:"
@@ -553,7 +563,7 @@ public actor OAuthServer {
         try await storage.savePushedRequest(
             requestURI: requestURI, clientId: clientId, redirectUri: redirectUri,
             scope: scope, state: state, codeChallenge: codeChallenge,
-            codeChallengeMethod: codeChallengeMethod, expiresAt: expiresAt)
+            codeChallengeMethod: codeChallengeMethod, dpopJkt: dpopJkt, expiresAt: expiresAt)
 
         return PushedAuthorizationResponse(
             requestURI: requestURI, expiresIn: pushedRequestLifetime)
