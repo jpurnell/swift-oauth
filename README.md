@@ -208,11 +208,10 @@ code with no control or bidirectional-override characters to rewrite the termina
 and 183; a parameterised test counts once), from a run on macOS made on 2026-12-16 on the tree of
 `1.0.0-rc.2`; the quality gate runs with no errors and no warnings.
 
-**Linux.** Verified on Linux x86_64, Swift 6.4.3, at commit c993a4d (the tree this release candidate
-is cut from, apart from this paragraph): the build has no warnings and 1036 tests pass, 6 skipped
-(three ML-DSA verification, three https loopback). The https loopback paths are not exercised on
-Linux, and ML-DSA proofs cannot be verified there. CI runs `swift:6.2` on each push to `main`, and has
-no recorded run for this tree.
+**Linux.** CI (`swift:6.2`, 6.2.4) passes all 1036 tests at commit 9d543b6, the https loopback ones
+included. On Linux x86_64 with Swift 6.4.3, at commit c993a4d, the build has no warnings and 1036
+tests pass, 6 skipped (three ML-DSA verification, three https loopback). Only a test file and these
+notes changed between the two. ML-DSA proofs cannot be verified on Linux.
 
 ## What 1.0 means
 

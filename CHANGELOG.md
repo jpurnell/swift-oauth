@@ -14,7 +14,8 @@ section 10). Additive. `swift package diagnose-api-breaking-changes v1.0.0-rc.1`
 reports no breaking changes (Swift 6.4.3, macOS).
 
 **Verified** at c993a4d: 1042 tests on macOS; on Linux x86_64 (Swift 6.4.3) no warnings, 1036 pass and
-6 are skipped (three ML-DSA verification, three https loopback).
+6 are skipped (three ML-DSA verification, three https loopback). CI (Swift 6.2.4, Linux) passes all
+1036 at 9d543b6, after the test fix below.
 
 ### Added
 
