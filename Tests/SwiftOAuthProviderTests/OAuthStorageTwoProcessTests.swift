@@ -21,10 +21,14 @@ struct OAuthStorageTwoProcessTests {
     /// The built contender, found next to the test bundle or under the package's `.build`.
     static func contender() -> String? {
         var candidates: [String] = []
+        // Apple only. On Linux `Bundle.allBundles` segfaulted under Swift 6.2.4, and is not needed:
+        // the test executable is `arguments[0]`, in the same directory as the contender.
+        #if canImport(Darwin)
         for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
             candidates.append(bundle.bundleURL.deletingLastPathComponent()
                 .appendingPathComponent("OAuthStorageContender").path)
         }
+        #endif
         candidates.append(URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
             .appendingPathComponent("OAuthStorageContender").path)
         // Package root from this file: Tests/SwiftOAuthProviderTests/<file> -> three levels up.
