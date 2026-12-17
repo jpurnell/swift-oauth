@@ -42,6 +42,24 @@ struct OAuthStorageBusyStackingTests {
         return (failures, busy, elapsed)
     }
 
+    /// The same saves made back to back on the actor, which is what "queued" means. Task-group
+    /// callers reach the actor when the scheduler lets them: on a two-core CI runner one arrived
+    /// more than the cooldown after the first wait had expired, was no longer queued, and rightly
+    /// waited again.
+    static func queued(on storage: isolated OAuthStorage, tag: String) -> (failures: Int, busy: Int, elapsed: Double) {
+        let start = ProcessInfo.processInfo.systemUptime
+        var failures = 0, busy = 0
+        for index in 0..<callers {
+            do {
+                try storage.saveClient(OAuthStorageBusyTests.client("\(tag)-\(index)"))
+            } catch {
+                failures += 1
+                if case OAuthError.temporarilyUnavailable = error { busy += 1 }
+            }
+        }
+        return (failures, busy, ProcessInfo.processInfo.systemUptime - start)
+    }
+
     @Test("(b) With the lock held past the timeout, every queued call fails within about one timeout in total")
     func queuedCallsDoNotStack() async throws {
         let path = OAuthStorageBusyTests.tempPath()
@@ -51,7 +69,7 @@ struct OAuthStorageBusyStackingTests {
         try rival.run("BEGIN EXCLUSIVE")
         defer { try? rival.run("ROLLBACK") }
 
-        let result = await Self.burst(storage, tag: "stack")
+        let result = await Self.queued(on: storage, tag: "stack")
 
         #expect(result.failures == Self.callers)
         #expect(result.busy == Self.callers, "every failure must be temporarily_unavailable")

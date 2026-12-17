@@ -210,7 +210,7 @@ and 183; a parameterised test counts once), from a run on macOS made on 2026-12-
 
 **Linux.** CI (`swift:6.2`, 6.2.4) passes all 1036 tests at commit 9d543b6, the https loopback ones
 included. On Linux x86_64 with Swift 6.4.3, at commit c993a4d, the build has no warnings and 1036
-tests pass, 6 skipped (three ML-DSA verification, three https loopback). Only a test file and these
+tests pass, 6 skipped (three ML-DSA verification, three https loopback). Only test files and these
 notes changed between the two. ML-DSA proofs cannot be verified on Linux.
 
 ## What 1.0 means

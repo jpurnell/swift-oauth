@@ -43,6 +43,8 @@ reports no breaking changes (Swift 6.4.3, macOS).
 
 - Tests only: the two-process storage test no longer calls `Bundle.allBundles` on Linux, where it
   segfaulted the test run under Swift 6.2.4. The test is unchanged since rc.1.
+- Tests only: the queued busy-wait test makes its calls back to back on the actor. Started from a task
+  group, one could arrive after the cooldown on a loaded CI runner and rightly wait a second time.
 
 ## [1.0.0-rc.1] — 2026-12-15
 
