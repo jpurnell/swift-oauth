@@ -66,11 +66,7 @@ problem, which is what stops each caller reinventing them slightly differently.
 
 ## Installation
 
-Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, at **version 1.0.0-rc.2 or
-later**. Until 1.0.0 is tagged that is a release candidate: a requirement whose lower bound is a
-prerelease selects newer prereleases (checked 2026-11-24 with a beta lower bound, which resolved to
-the next beta), so a consumer takes a fix without editing its manifest. The release candidate exists so
-that consumers run it before the API freezes (see "What 1.0 means").
+Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, `from: "1.0.0"`.
 
 Then depend on the half you need: `SwiftOAuthProvider` to issue tokens, `SwiftOAuthClient` to
 consume someone else's, `SwiftOAuthMTLS` only for RFC 8705.
@@ -97,7 +93,7 @@ compile. ML-DSA-87 needs an Apple operating system from 26; earlier ones, and Li
 
 ## Status
 
-**1.0.0-rc.2.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
+**1.0.0.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
 with rotation, client credentials, the device grant (RFC 8628), introspection (RFC 7662),
 revocation (RFC 7009), dynamic registration (RFC 7591), resource indicators (RFC 8707), both
 metadata documents (RFC 8414, RFC 9728), **issuer identification on every authorization response
@@ -204,14 +200,11 @@ let tokens = try await client.signIn { authorization in
 What the server sends is checked before it is shown: `https` verification URIs only, and a user
 code with no control or bidirectional-override characters to rewrite the terminal.
 
-**Tests and the gate.** 1042 tests as `swift test` counts them (five Swift Testing runs: 615, 8, 190, 46
-and 183; a parameterised test counts once), from a run on macOS made on 2026-12-16 on the tree of
-`1.0.0-rc.2`; the quality gate runs with no errors and no warnings.
+**Tests and the gate.** 1042 tests on macOS as `swift test` counts them (a parameterised test counts
+once), on the tree of `1.0.0`; the quality gate runs with no errors and no warnings.
 
-**Linux.** CI (`swift:6.2`, 6.2.4) passes all 1036 tests at commit 9d543b6, the https loopback ones
-included. On Linux x86_64 with Swift 6.4.3, at commit c993a4d, the build has no warnings and 1036
-tests pass, 6 skipped (three ML-DSA verification, three https loopback). Only test files and these
-notes changed between the two. ML-DSA proofs cannot be verified on Linux.
+**Linux.** CI runs `swift:6.2` and passed all 1036 Linux tests for `1.0.0`, the https loopback ones
+included. ML-DSA proofs cannot be verified on Linux.
 
 ## What 1.0 means
 

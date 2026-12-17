@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-16
+
+The API is frozen: "What 1.0 means", in the 1.0.0-rc.1 entry below, now applies. **No library source
+has changed since 1.0.0-rc.2**, so there is nothing to migrate from it.
+
+**Verified before the tag:**
+
+- A copy of a running server's database written by rc.1 (schema 13), and another at schema 12, were
+  opened by a server on rc.2: both reached schema 14 with every row unchanged and integrity intact.
+  Tokens issued under rc.1 worked and refreshed afterwards, and new sign-ins completed.
+- A server on rc.1 still signed in and served against a schema 14 file.
+- SwiftMCPClient, SwiftMCPServer and swift-oauth-identity pass their tests on rc.2.
+
+### Testing
+
+- The end-to-end DPoP test now takes `dpop_jkt` from the URL the client builds, and shows that an
+  intercepted code is refused under another key.
+
 ## [1.0.0-rc.2] — 2026-12-16
 
 Adds the one thing rc.1 listed as not supported: authorization code binding (`dpop_jkt`, RFC 9449
@@ -2669,7 +2687,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...v1.0.0-rc.1
 [1.0.0-beta.24]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.23...v1.0.0-beta.24
