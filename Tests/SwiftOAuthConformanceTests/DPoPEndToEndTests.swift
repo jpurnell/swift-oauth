@@ -84,14 +84,33 @@ struct DPoPEndToEndTests {
             connection: ConnectionID(tenant: "t", provider: "test", account: "a"),
             transport: HandlerTransport(handler: handler), dpop: session)
 
-        // Authorization, with PKCE, as a browser would deliver the code.
+        // Authorization, with PKCE, as a browser would deliver the code. What the server is asked
+        // is read from the URL the client built, so `dpop_jkt` travels as it would in use.
         let verifier = PKCE.generateCodeVerifier()
         let challenge = try PKCE.generateCodeChallenge(verifier: verifier, method: .s256)
-        let approved = try await server.handleAuthorizationRequest(
-            AuthorizationRequest(
-                responseType: "code", clientId: registered.clientId, redirectUri: redirect,
-                scope: "read", state: nil, codeChallenge: challenge, codeChallengeMethod: "S256"),
-            subject: "alice")
+        let url = await connection.authorizationURL(state: "s", challenge: challenge, redirectURI: redirect)
+        let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        let asked = Dictionary(items.map { ($0.name, $0.value ?? "") }) { first, _ in first }
+        #expect(asked["dpop_jkt"] == session.keyThumbprint)
+        let request = AuthorizationRequest(
+            responseType: "code", clientId: registered.clientId, redirectUri: redirect,
+            scope: "read", state: nil, codeChallenge: challenge, codeChallengeMethod: "S256",
+            dpopJkt: asked["dpop_jkt"])
+
+        // Someone who intercepts a code, and has the verifier too, but not the key.
+        let intercepted = try await server.handleAuthorizationRequest(request, subject: "alice")
+        let interceptor = OAuthConnection(
+            configuration: configuration,
+            credentials: ClientCredentials(environment: "test", clientID: registered.clientId, clientSecret: ""),
+            storage: InMemoryClientStorage(),
+            connection: ConnectionID(tenant: "t", provider: "test", account: "b"),
+            transport: HandlerTransport(handler: handler), dpop: try DPoPSession())
+        await #expect(throws: (any Error).self) {
+            try await interceptor.exchange(
+                authorizationCode: intercepted.code, verifier: verifier, redirectURI: redirect)
+        }
+
+        let approved = try await server.handleAuthorizationRequest(request, subject: "alice")
 
         // The first request has no nonce and is answered use_dpop_nonce; the client retries.
         let credential = try await connection.exchange(
