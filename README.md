@@ -203,7 +203,7 @@ code with no control or bidirectional-override characters to rewrite the termina
 **Tests and the gate.** 1046 tests on macOS as `swift test` counts them (a parameterised test counts
 once), on the tree of `1.1.0`; the quality gate runs with no errors and no warnings.
 
-**Linux.** CI runs `swift:6.2` and passed all 1039 Linux tests for `1.0.1`, the https loopback ones
+**Linux.** CI runs `swift:6.2` and passed all 1040 Linux tests for `1.1.0`, the https loopback ones
 included. ML-DSA proofs cannot be verified on Linux.
 
 ## What 1.0 means
