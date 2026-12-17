@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-17
+
+### Added
+
+- `OAuthServer.issuer` and `OAuthServer.served` are public, and readable without `await`. A layer
+  that routes a server's endpoints had to be handed both a second time, and nothing checked that
+  they matched.
+
+Additive. No storage change: the schema stays 14.
+
 ## [1.0.1] — 2026-12-17
 
 ### Fixed
@@ -2701,7 +2711,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...v1.0.0-rc.2

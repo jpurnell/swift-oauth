@@ -58,7 +58,11 @@ public actor OAuthServer {
     // Not `private`: the DPoP handling lives in `DPoPTokenEndpoint.swift`, an extension in its
     // own file so this one does not grow, and an extension in another file cannot see `private`.
     let storage: any OAuthProviderStorage
-    let issuer: String
+    /// The issuer this server was built with: the base of its endpoint URLs.
+    ///
+    /// Readable without awaiting, as ``served`` is, so that a router can be built around the server
+    /// from the server alone, with nothing passed a second time to drift from it.
+    public nonisolated let issuer: String
 
     /// Whether this server issues DPoP-bound tokens, and how it checks proofs — RFC 9449.
     ///
@@ -75,9 +79,9 @@ public actor OAuthServer {
     /// caller makes rather than inherits.
     private let scopesSupported: [String]?
 
-    /// What this deployment actually serves, as opposed to what this package implements.
-    // Not `private`: the pushed endpoint's proof check is in `DPoPCodeBinding.swift`.
-    let served: ServedCapabilities
+    /// What this deployment serves, as given. Its endpoint values are as declared; the URLs the
+    /// metadata publishes for them are in ``getMetadata()``.
+    public nonisolated let served: ServedCapabilities
 
     /// Who this deployment is, as a protected resource.
     private let resourceIdentity: ResourceIdentity
