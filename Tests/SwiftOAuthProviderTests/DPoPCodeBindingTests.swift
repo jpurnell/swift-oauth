@@ -204,6 +204,14 @@ struct DPoPCodeBindingTests {
         return (request, verifier)
     }
 
+    @Test("A pushed request endpoint declared as a path takes a proof for the URL the metadata names")
+    func pushedEndpointDeclaredAsAPath() async throws {
+        let rig = try await Endpoint.rig(.inMemory, mode: .optional, pushedEndpoint: "/par")
+        let key = try ECDSAP384Signer.generate()
+        let pushed = try await Self.push(rig, jkt: nil, proofs: [try Self.parProof(key)])
+        #expect(pushed.request.dpopJkt == (try Self.thumbprint(key)))
+    }
+
     static func parProof(_ key: ECDSAP384Signer) throws -> String {
         try Endpoint.proof(key, url: parURL)
     }

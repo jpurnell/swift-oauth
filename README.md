@@ -66,7 +66,7 @@ problem, which is what stops each caller reinventing them slightly differently.
 
 ## Installation
 
-Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, `from: "1.0.0"`.
+Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, `from: "1.0.1"`.
 
 Then depend on the half you need: `SwiftOAuthProvider` to issue tokens, `SwiftOAuthClient` to
 consume someone else's, `SwiftOAuthMTLS` only for RFC 8705.
@@ -93,7 +93,7 @@ compile. ML-DSA-87 needs an Apple operating system from 26; earlier ones, and Li
 
 ## Status
 
-**1.0.0.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
+**1.0.1.** What `OAuthHTTPHandler` serves: authorization code with mandatory PKCE, refresh
 with rotation, client credentials, the device grant (RFC 8628), introspection (RFC 7662),
 revocation (RFC 7009), dynamic registration (RFC 7591), resource indicators (RFC 8707), both
 metadata documents (RFC 8414, RFC 9728), **issuer identification on every authorization response
@@ -200,8 +200,8 @@ let tokens = try await client.signIn { authorization in
 What the server sends is checked before it is shown: `https` verification URIs only, and a user
 code with no control or bidirectional-override characters to rewrite the terminal.
 
-**Tests and the gate.** 1042 tests on macOS as `swift test` counts them (a parameterised test counts
-once), on the tree of `1.0.0`; the quality gate runs with no errors and no warnings.
+**Tests and the gate.** 1045 tests on macOS as `swift test` counts them (a parameterised test counts
+once), on the tree of `1.0.1`; the quality gate runs with no errors and no warnings.
 
 **Linux.** CI runs `swift:6.2` and passed all 1036 Linux tests for `1.0.0`, the https loopback ones
 included. ML-DSA proofs cannot be verified on Linux.

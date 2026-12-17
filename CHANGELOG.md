@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-17
+
+### Fixed
+
+- **A relative endpoint declaration is published as a URL.** `ServedCapabilities` accepted `/revoke`
+  (or `revoke`) for revocation, introspection, pushed authorization requests and device
+  authorization, and the server metadata named it as written, where RFC 8414 §2 requires a URL: a
+  client could not use it. It is now completed from the issuer, as the token endpoint is. A
+  declaration that is already a URL is published unchanged.
+- A DPoP proof at a pushed authorization request endpoint declared as a path was refused
+  (`uriMismatch`), for the same reason.
+
+No API change and nothing to migrate. No storage change: the schema stays 14.
+
 ## [1.0.0] — 2026-12-16
 
 The API is frozen: "What 1.0 means", in the 1.0.0-rc.1 entry below, now applies. **No library source
@@ -2687,7 +2701,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-beta.24...v1.0.0-rc.1

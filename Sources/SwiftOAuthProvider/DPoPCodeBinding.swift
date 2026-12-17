@@ -85,7 +85,7 @@ extension OAuthServer {
             guard dpop.mode != .off else {
                 throw OAuthError.invalidRequest("This server does not issue DPoP-bound tokens.")
             }
-            guard let endpoint = served.pushedAuthorizationRequest, let url = URL(string: endpoint) else {
+            guard let endpoint = publishedURL(served.pushedAuthorizationRequest), let url = URL(string: endpoint) else {
                 throw OAuthError.serverError("This server names no pushed authorization request endpoint.")
             }
             let proved = try await verifyProof(dpopHeaders: dpopHeaders, url: url)

@@ -369,15 +369,15 @@ public actor OAuthServer {
             // What the deployment serves, not what this package implements. Advertising an
             // endpoint the consumer does not route makes a discoverable 404, and that failure
             // lands on their clients rather than here.
-            introspectionEndpoint: served.introspection,
+            introspectionEndpoint: publishedURL(served.introspection),
             // Named only by a deployment that routes it, and with the methods the endpoint
             // really accepts: it authenticates through the same `authenticateClient` the token
             // endpoint does, so the lists are one list.
-            revocationEndpoint: served.revocation,
+            revocationEndpoint: publishedURL(served.revocation),
             revocationEndpointAuthMethodsSupported: served.revocation == nil
                 ? nil : served.clientAuthenticationMethods.map(\.rawValue),
-            pushedAuthorizationRequestEndpoint: served.pushedAuthorizationRequest,
-            deviceAuthorizationEndpoint: served.deviceAuthorization,
+            pushedAuthorizationRequestEndpoint: publishedURL(served.pushedAuthorizationRequest),
+            deviceAuthorizationEndpoint: publishedURL(served.deviceAuthorization),
             // Advertised only by a deployment that honours proofs. The algorithms are this
             // package's, and are exactly the ones `verifyDPoPProof` accepts on this process
             // today: ML-DSA-87 where it can be verified here, ES384 until its removal date.
