@@ -107,9 +107,10 @@ extension OAuthRedirectRefused: CustomStringConvertible, LocalizedError {
 /// ``OAuthResponseTooLarge/maximumResponseBytes``, so a server that never stops sending costs
 /// a megabyte rather than the process's memory. The count is of bytes as delivered — after
 /// `Content-Encoding` is undone — so a small compressed body that expands past the limit is
-/// stopped too. On Linux the default session's requests are made on `AsyncHTTPClient` instead
-/// (`CredentialRequestLinux.swift`), because `URLSession` there reads on while its delegate
-/// catches up and the limit was then one in time and not in bytes.
+/// stopped too. On Linux a request is made on `AsyncHTTPClient` instead
+/// (`CredentialRequestLinux.swift`) — the default session's, and a supplied session's when its
+/// configuration allows (``readsOnAsyncHTTPClient(_:)``) — because `URLSession` there reads on
+/// while its delegate catches up and the limit was then one in time and not in bytes.
 ///
 /// ## Why the two platforms send differently
 ///
@@ -126,9 +127,10 @@ extension OAuthRedirectRefused: CustomStringConvertible, LocalizedError {
 /// calls a data delegate. A task made without one delivers the body to the *session's*
 /// delegate and to nothing else (`URLSession.behaviour(for:)`: `.callDelegate` reads
 /// `self.delegate`). So on Linux the request is made on a short-lived session built from the
-/// given session's **configuration**, with the receiver as that session's delegate. The
-/// configuration — timeouts, proxy, cookie and credential storage, protocol classes — is the
-/// caller's; the caller's session *delegate* is not consulted there.
+/// given session's **configuration**, with the receiver as that session's delegate. That is what
+/// is left of the Linux path for a supplied session that names a proxy, holds a stored
+/// credential or registers protocol classes: its configuration is the caller's, its *delegate* is
+/// not consulted, and the limit is the weaker one.
 enum CredentialRequest {
 
     /// The session used when a caller supplies none.
@@ -226,11 +228,12 @@ enum CredentialRequest {
         trust: TestServerTrust?
     ) async throws -> (Data, URLResponse) {
         #if canImport(FoundationNetworking) && canImport(AsyncHTTPClient)
-        // The default session keeps no cookie, credential or cache, so a client of its own for
-        // the request loses nothing it had, and reads the body as it is consumed; see
-        // `CredentialRequestLinux.swift`. A session the caller supplied is theirs to configure.
-        if session === isolatedSession, trust == nil {
-            return try await boundedLoad(request, limit: limit, endpoint: endpoint)
+        // A client of its own reads the body as it is consumed, so the limit holds in bytes; see
+        // `CredentialRequestLinux.swift`. The default session keeps no cookie, credential or
+        // cache, and a supplied one is read the same way when its configuration is something
+        // that client can honour (`readsOnAsyncHTTPClient`). Otherwise it is theirs to configure.
+        if trust == nil, readsOnAsyncHTTPClient(session) {
+            return try await boundedLoad(request, limit: limit, endpoint: endpoint, session: session)
         }
         #endif
 
@@ -279,6 +282,30 @@ enum CredentialRequest {
             task.cancel()
         }
     }
+
+    #if canImport(FoundationNetworking)
+    /// Whether a request on `session` is made on `AsyncHTTPClient` rather than on `URLSession`.
+    ///
+    /// The client honours a session's timeout, its additional headers and its cookie storage and
+    /// policy. It cannot honour a proxy the session names, a credential in the session's
+    /// storage that a `401` challenge would be answered from, or protocol classes the caller
+    /// registered, so a session that carries one of those keeps `URLSession` and, with it, the
+    /// size limit counted as the body arrives.
+    ///
+    /// - Parameter session: The session the request is to be sent on.
+    /// - Returns: `true` if `AsyncHTTPClient` can stand in for it.
+    static func readsOnAsyncHTTPClient(_ session: URLSession) -> Bool {
+        if session === isolatedSession { return true }
+        let configuration = session.configuration
+        if let proxies = configuration.connectionProxyDictionary, !proxies.isEmpty { return false }
+        if let credentials = configuration.urlCredentialStorage?.allCredentials, !credentials.isEmpty {
+            return false
+        }
+        // Compared with what a fresh configuration registers, which is not necessarily nothing.
+        let registered = configuration.protocolClasses?.count ?? 0
+        return registered <= (URLSessionConfiguration.default.protocolClasses?.count ?? 0)
+    }
+    #endif
 
     /// The origin a `Location` resolves to.
     ///

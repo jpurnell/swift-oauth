@@ -14,12 +14,14 @@ import Foundation
 /// a conforming server is never refused, and a server that will not stop sending — by fault or
 /// by intent — costs the client a megabyte and no more.
 ///
-/// That holds in bytes on Apple platforms, and on Linux for the default transports, which make
-/// their requests on `AsyncHTTPClient`. A transport made with a `URLSession` of your own on
-/// Linux stops at the limit in time rather than in bytes: swift-corelibs-foundation goes on
-/// reading while its delegate catches up, and measured over loopback that was 10 to 28 MB sent
-/// before the connection closed, and more on a busy machine. The error is the same and nothing
-/// of the body is returned; what differs is how much the client has read by then.
+/// That holds in bytes on Apple platforms, and on Linux for the default transports and for a
+/// transport made with a `URLSession` of your own, which make their requests on
+/// `AsyncHTTPClient` — unless that session names a proxy, holds a stored credential or registers
+/// protocol classes, which `AsyncHTTPClient` cannot honour. Those stay on `URLSession`, which
+/// stops at the limit in time rather than in bytes: swift-corelibs-foundation goes on reading
+/// while its delegate catches up, and measured over loopback that was 10 to 28 MB sent before the
+/// connection closed, and more on a busy machine. The error is the same and nothing of the body
+/// is returned; what differs is how much the client has read by then.
 public struct OAuthResponseTooLarge: Error, Sendable, Equatable {
 
     /// The most this package reads of one response body: 1 MiB.

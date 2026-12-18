@@ -187,9 +187,11 @@ extension TokenTransport {
 ///
 /// ``init(session:)`` uses the session you give it, as configured — cookie jar, credential
 /// storage, cache, proxy, timeouts. Pass `URLSession.shared` to have the old behaviour back.
-/// On Linux the request is made on a short-lived session built from that session's
-/// `configuration`, so its configuration is honoured and its *delegate* is not consulted;
-/// swift-corelibs-foundation offers no other way to stop reading a response part-way.
+/// On Linux its *delegate* is not consulted, and the request is made in one of two ways. On
+/// `AsyncHTTPClient`, with the session's timeout, additional headers and cookie storage applied,
+/// when the session names no proxy, holds no stored credential and registers no protocol classes
+/// of its own. Otherwise on a short-lived `URLSession` built from that session's `configuration`,
+/// which honours all of it.
 ///
 /// ## The answer is bounded
 ///
@@ -198,11 +200,13 @@ extension TokenTransport {
 ///
 /// On Linux the default transport, ``init()``, makes its requests on `AsyncHTTPClient`, which
 /// reads the body as it is consumed, so the limit is one in bytes there as it is on Apple
-/// platforms. A request on a session passed to ``init(session:)`` is still made on `URLSession`,
-/// where the limit is counted as the body arrives but swift-corelibs-foundation reads on while
-/// its delegate catches up. The two paths differ in a proxy named in the environment, which
-/// `URLSession` honours and `AsyncHTTPClient` does not, and in that the second sends no
-/// `Accept-Encoding` and undoes no `Content-Encoding`. A failure is a `URLError` on both.
+/// platforms. So does a transport on a session passed to ``init(session:)`` unless that session
+/// names a proxy, holds a stored credential or registers protocol classes of its own: those stay
+/// on `URLSession`, where the limit is counted as the body arrives but swift-corelibs-foundation
+/// reads on while its delegate catches up. The two paths differ in a proxy named in the
+/// environment, which `URLSession` honours and `AsyncHTTPClient` does not, and in that the
+/// second sends no `Accept-Encoding` and undoes no `Content-Encoding`. A failure is a `URLError`
+/// on both.
 ///
 /// `URLSession` is `Sendable` on every platform this package builds for, and the stored value
 /// is never mutated after init, so this type's `Sendable` conformance is checked, not asserted.

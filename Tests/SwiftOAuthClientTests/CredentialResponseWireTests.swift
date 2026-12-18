@@ -77,6 +77,34 @@ struct ResponseSizeWireTests {
         try await server.stop()
     }
 
+    /// The same claim for a session the caller supplies. On Linux that request used to be made on
+    /// `URLSession`, which reads on while its delegate catches up, so the limit held in time and
+    /// not in bytes there (8 to 28 MB sent on two cores).
+    @Test(
+        "A body that keeps coming is cut off at the limit on a session the caller supplies",
+        .timeLimit(.minutes(2)),
+        arguments: [Kind.codeExchangeBasic, .refresh, .revocation, .introspection, .deviceAuthorization])
+    func endlessBodyOnASuppliedSessionIsCutOff(kind: Kind) async throws {
+        let server = try await RedirectWireServer.start {
+            .stream(chunk: 64 * 1024, total: Self.offered)
+        }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+
+        let refusal = await #expect(throws: OAuthResponseTooLarge.self) {
+            try await CredentialRedirectWireTests.perform(
+                kind, endpoint: try Self.endpoint(on: server), session: session)
+        }
+
+        #expect(refusal?.limit == Self.limit)
+        await server.waitForDisconnect()
+        let sent = server.bodyBytesWritten
+        #expect(
+            sent <= Self.limit + Self.readAhead,
+            "the server sent \(sent) of \(Self.offered) bytes; the limit is \(Self.limit)")
+        try await server.stop()
+    }
+
     /// A server that says how much is coming is refused on its word, before any of it is read.
     @Test("A declared length past the limit is refused at the headers", .timeLimit(.minutes(1)))
     func declaredLengthIsRefused() async throws {

@@ -94,8 +94,9 @@ struct OAuthStorageTwoProcessTests {
         try rival.run("BEGIN EXCLUSIVE")
         let released = FileManager.default.createFile(atPath: go, contents: Data())
         #expect(released, "the go file must exist for the contenders to start")
-        try await Task.sleep(nanoseconds: UInt64(Self.lockHeldSeconds * 1_000_000_000))
-        try rival.run("COMMIT")
+        // On a thread of its own, not a task: both children are blocked on this lock, and so may be
+        // the pool this test runs on; see `Rival.release`.
+        try await rival.release("COMMIT", after: Self.lockHeldSeconds).wait()
 
         let outcomes = [await a.value, await b.value]
 

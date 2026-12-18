@@ -7,6 +7,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2] — 2026-12-18
+
+### Fixed
+
+- **On Linux, a transport built with `init(session:)` now keeps the 1 MiB limit in bytes too.** 1.1.1
+  moved the default transports to `AsyncHTTPClient` and left a supplied session on `URLSession`, whose
+  limit held in time only (9 to 16 MB written against 1 MiB on two cores, measured again for this
+  release). A supplied session is now read on `AsyncHTTPClient` as well, with what it can carry
+  applied: the session's timeout (when the request kept `URLRequest`'s own 60 s), its
+  `httpAdditionalHeaders` (a request's own header wins), and its cookie storage, policy and
+  `httpShouldSetCookies`, so a cookie jar still sends and keeps cookies. The three things
+  `AsyncHTTPClient` cannot honour stay on `URLSession`, as before: a `connectionProxyDictionary`, a
+  stored credential in `urlCredentialStorage` (a `401` challenge is answered from it there), and
+  protocol classes the caller registered. Those requests keep the weaker limit, and the documentation
+  says which. The session's delegate is not consulted on either path, as it was not.
+  - The same test as for the default transports now runs on a supplied session: the server must have
+    written no more than eight times the limit. Red on two cores before the change, green after.
+- **The storage lock tests no longer fail on two cores because the lock was released late.** Each
+  released the second connection's lock from a task, and a task needs a thread of the cooperative
+  pool, which has one per core; the statements waiting for that lock hold the pool's threads while they
+  wait, as do the other tests running beside. With the pool taken, the release never ran, and a store
+  that waited correctly was reported as failing: 18 of 25 runs of the storage suites passed on two
+  cores, the failure being "A lock released after 0.5 s lets every queued call succeed", the two-process
+  test and the read and write waits. The lock is now released from a thread of its own
+  (`Rival.release(_:after:)`), which the operating system schedules. 25 of 25 pass. Test code only: the
+  store is unchanged.
+
+Verified: macOS, every test target passes (1049 tests); the quality gate is clean. Linux (Swift 6.2.4,
+x86_64, 1048 tests): 20 of 20 full runs pass pinned to two cores and 10 of 10 on four; on two cores
+the storage suites alone went from 18 of 25 passing to 25 of 25.
+
 ## [1.1.1] — 2026-12-18
 
 ### Fixed
@@ -2750,7 +2781,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/jpurnell/swift-oauth/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/jpurnell/swift-oauth/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...v1.0.1

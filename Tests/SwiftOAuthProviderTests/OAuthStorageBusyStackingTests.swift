@@ -94,13 +94,12 @@ struct OAuthStorageBusyStackingTests {
         let storage = try OAuthStorage(path: path, busyTimeout: 3.0)
         let rival = try Rival(path: path)
         try rival.run("BEGIN EXCLUSIVE")
-        let release = Task {
-            try await Task.sleep(nanoseconds: 500_000_000)
-            try rival.run("COMMIT")
-        }
+        // A thread of its own; see `Rival.release`. A task here needs a pool thread to release the
+        // lock, and the four queued saves are waiting for it on the pool's other.
+        let release = rival.release("COMMIT", after: 0.5)
 
         let result = await Self.burst(storage, tag: "ok")
-        try await release.value
+        try await release.wait()
 
         #expect(result.failures == 0)
         // Not `elapsed < 2.5`: that bound is the machine's as much as the storage's, and failed at

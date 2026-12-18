@@ -40,7 +40,11 @@ struct OAuthStorageBusyTests {
     static let patientTimeout: TimeInterval = 30
 
     /// A raw connection standing in for the other process.
-    final class Rival {
+    ///
+    /// Used by one party at a time: the test body until it hands a statement to ``release(_:after:)``,
+    /// and that call's thread from then until the test waits for it.
+    // Justification: one party uses the connection at a time, handed over by `release` and `Release.wait`
+    final class Rival: @unchecked Sendable {
         private var db: OpaquePointer?
 
         init(path: String) throws {
@@ -57,6 +61,30 @@ struct OAuthStorageBusyTests {
             }
         }
 
+        /// Runs `sql` once, `seconds` from now, on a thread of its own.
+        ///
+        /// Not on a task. A task that has to release the lock needs a thread of the cooperative pool,
+        /// which has one per core, and the statements waiting for that lock hold the pool's threads
+        /// while they wait, as do the other tests running beside this one. On two cores the lock was
+        /// then released late or never, and a store that waited correctly was reported as failing.
+        /// A thread of its own is scheduled by the operating system, and nothing it waits on is
+        /// something it holds up.
+        func release(_ sql: String, after seconds: TimeInterval) -> Release {
+            let (outcome, report) = AsyncStream<(any Error)?>.makeStream()
+            let thread = Thread { [self] in
+                Thread.sleep(forTimeInterval: seconds)
+                do {
+                    try run(sql)
+                    report.yield(nil)
+                } catch {
+                    report.yield(error)
+                }
+                report.finish()
+            }
+            thread.start()
+            return Release(outcome: outcome)
+        }
+
         func journalMode() throws -> String {
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
@@ -69,6 +97,20 @@ struct OAuthStorageBusyTests {
         }
     }
 
+    /// What a ``Rival/release(_:after:)`` has done.
+    struct Release: Sendable {
+        fileprivate let outcome: AsyncStream<(any Error)?>
+
+        /// Returns when the statement has run.
+        ///
+        /// - Throws: What the statement threw.
+        func wait() async throws {
+            for await error in outcome {
+                if let error { throw error }
+            }
+        }
+    }
+
     @Test("A write that meets another connection's write lock waits and then succeeds")
     func writeWaitsForTheLock() async throws {
         let path = Self.tempPath()
@@ -77,11 +119,11 @@ struct OAuthStorageBusyTests {
         let rival = try Rival(path: path)
 
         try rival.run("BEGIN IMMEDIATE")
+        let release = rival.release("COMMIT", after: 0.3)
         let write = Task { try await storage.saveClient(Self.client("waits")) }
-        try await Task.sleep(nanoseconds: 300_000_000)
-        try rival.run("COMMIT")
 
         try await write.value
+        try await release.wait()
         #expect(try await storage.getClient(clientId: "waits")?.clientId == "waits")
     }
 
@@ -94,14 +136,14 @@ struct OAuthStorageBusyTests {
         let rival = try Rival(path: path)
 
         try rival.run("BEGIN EXCLUSIVE")
+        let release = rival.release("COMMIT", after: 0.3)
         let read = Task { try await storage.getClient(clientId: "present") }
-        try await Task.sleep(nanoseconds: 300_000_000)
-        try rival.run("COMMIT")
 
         // Before the fix this resolved to nil: a busy step was read as "no such client", which
         // the HTTP layer reports as 401 invalid_client for a client that is registered.
         let found = try await read.value
         #expect(found?.clientId == "present")
+        try await release.wait()
     }
 
     @Test("Several connections writing one file at once all succeed")
