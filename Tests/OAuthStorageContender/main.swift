@@ -26,7 +26,9 @@ func exists(_ file: String) -> Bool { FileManager.default.fileExists(atPath: fil
 
 func contend() async -> (line: String, failed: Int) {
     do {
-        let storage = try OAuthStorage(path: path)
+        // Waits long enough that a held lock is waited out however slowly the process that holds
+        // it is scheduled; see `OAuthStorageBusyTests.patientTimeout`.
+        let storage = try OAuthStorage(path: path, busyTimeout: 30)
         // A ready marker that cannot be written would leave the parent waiting out its bound, so refuse.
         guard FileManager.default.createFile(atPath: "\(goFile).\(tag).ready", contents: Data()) else {
             throw CocoaError(.fileWriteUnknown)

@@ -107,7 +107,9 @@ extension OAuthRedirectRefused: CustomStringConvertible, LocalizedError {
 /// ``OAuthResponseTooLarge/maximumResponseBytes``, so a server that never stops sending costs
 /// a megabyte rather than the process's memory. The count is of bytes as delivered — after
 /// `Content-Encoding` is undone — so a small compressed body that expands past the limit is
-/// stopped too.
+/// stopped too. On Linux the default session's requests are made on `AsyncHTTPClient` instead
+/// (`CredentialRequestLinux.swift`), because `URLSession` there reads on while its delegate
+/// catches up and the limit was then one in time and not in bytes.
 ///
 /// ## Why the two platforms send differently
 ///
@@ -223,6 +225,15 @@ enum CredentialRequest {
         endpoint: String,
         trust: TestServerTrust?
     ) async throws -> (Data, URLResponse) {
+        #if canImport(FoundationNetworking) && canImport(AsyncHTTPClient)
+        // The default session keeps no cookie, credential or cache, so a client of its own for
+        // the request loses nothing it had, and reads the body as it is consumed; see
+        // `CredentialRequestLinux.swift`. A session the caller supplied is theirs to configure.
+        if session === isolatedSession, trust == nil {
+            return try await boundedLoad(request, limit: limit, endpoint: endpoint)
+        }
+        #endif
+
         // One element at most: the receiver finishes the stream once.
         let (answers, answer) = AsyncThrowingStream<(Data, URLResponse), any Error>.makeStream(
             bufferingPolicy: .bufferingNewest(1))

@@ -51,7 +51,7 @@ struct CredentialRedirectWireTests {
         clientPassphraseFixture, codeFixture, verifierFixture, refreshFixture, inspectedFixture
     ]
 
-    private static func credentials() -> ClientCredentials {
+    static func credentials() -> ClientCredentials {
         ClientCredentials(
             environment: "test",
             clientID: clientIdentifierFixture,

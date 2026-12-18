@@ -54,7 +54,9 @@ let package = Package(
         // Being precise about what that buys: SwiftPM resolves every package-level dependency
         // regardless, so the download is taken either way. What a separate product avoids is
         // *linking* NIO into a binary that never uses it, and compiling it as part of every
-        // build of the other targets.
+        // build of the other targets. On Linux that is no longer wholly so: SwiftOAuthClient links
+        // NIO there, for the reason `CredentialRequestLinux.swift` gives, and on Apple platforms
+        // it still does not.
         .library(name: "SwiftOAuthMTLS", targets: ["SwiftOAuthMTLS"])
     ],
     dependencies: [
@@ -148,13 +150,26 @@ let package = Package(
             dependencies: ["SwiftOAuthCore", "SwiftOAuthProvider"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        // Where AsyncHTTPClient is imported for the client half, so that SwiftOAuthClient names it
+        // on Linux only. Empty on other platforms.
+        .target(
+            name: "SwiftOAuthLinuxHTTP",
+            dependencies: [.product(name: "AsyncHTTPClient", package: "async-http-client")],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .target(
             name: "SwiftOAuthClient",
             dependencies: [
                 "SwiftOAuthCore",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SwiftSigning", package: "SwiftSigning"),
-                .product(name: "SwiftSigningCrypto", package: "SwiftSigning")
+                .product(name: "SwiftSigningCrypto", package: "SwiftSigning"),
+                // Linux only: `URLSession` there reads on past the response size limit, so the
+                // default session's requests are made on AsyncHTTPClient; see
+                // `CredentialRequestLinux.swift`. Through a target of its own, because a
+                // platform condition on the product itself is not honoured by the macOS build
+                // (the targets that use the product elsewhere then fail to find NIO).
+                .target(name: "SwiftOAuthLinuxHTTP", condition: .when(platforms: [.linux]))
             ],
             // Declared, not excluded. swift-docc-plugin finds a catalogue through the
             // target's `sourceFiles`, which `exclude:` removes it from — so excluding would

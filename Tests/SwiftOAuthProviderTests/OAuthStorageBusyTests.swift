@@ -30,6 +30,15 @@ struct OAuthStorageBusyTests {
         )
     }
 
+    /// The wait for tests whose subject is that a statement waits for a lock and then succeeds.
+    ///
+    /// Not the default two seconds. The lock in those tests is released after a fraction of one,
+    /// which leaves a margin a loaded machine can spend: on two cores the process that had to
+    /// release the lock was not scheduled for longer than that, the statement gave up, and the
+    /// test failed for want of a wait that the store had every reason to give. The tests that
+    /// are about giving up pass a short timeout of their own.
+    static let patientTimeout: TimeInterval = 30
+
     /// A raw connection standing in for the other process.
     final class Rival {
         private var db: OpaquePointer?
@@ -64,7 +73,7 @@ struct OAuthStorageBusyTests {
     func writeWaitsForTheLock() async throws {
         let path = Self.tempPath()
         defer { try? FileManager.default.removeItem(atPath: path) }
-        let storage = try OAuthStorage(path: path)
+        let storage = try OAuthStorage(path: path, busyTimeout: Self.patientTimeout)
         let rival = try Rival(path: path)
 
         try rival.run("BEGIN IMMEDIATE")
@@ -80,7 +89,7 @@ struct OAuthStorageBusyTests {
     func readWaitsForTheLock() async throws {
         let path = Self.tempPath()
         defer { try? FileManager.default.removeItem(atPath: path) }
-        let storage = try OAuthStorage(path: path)
+        let storage = try OAuthStorage(path: path, busyTimeout: Self.patientTimeout)
         try await storage.saveClient(Self.client("present"))
         let rival = try Rival(path: path)
 
@@ -99,7 +108,7 @@ struct OAuthStorageBusyTests {
     func manyConnectionsWriteOneFile() async throws {
         let path = Self.tempPath()
         defer { try? FileManager.default.removeItem(atPath: path) }
-        let storages = try (0..<6).map { _ in try OAuthStorage(path: path) }
+        let storages = try (0..<6).map { _ in try OAuthStorage(path: path, busyTimeout: Self.patientTimeout) }
 
         let failures = await withTaskGroup(of: Int.self) { group in
             for (index, storage) in storages.enumerated() {

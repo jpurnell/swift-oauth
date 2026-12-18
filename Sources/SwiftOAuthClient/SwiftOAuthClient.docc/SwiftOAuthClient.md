@@ -84,7 +84,9 @@ endpoint and describe no redirect as an answer to one.
 No more than ``OAuthResponseTooLarge/maximumResponseBytes`` — 1 MiB — of a response is read.
 The body is received a piece at a time and the transfer is cancelled when it passes the limit,
 so a server that does not stop sending costs a megabyte; the call throws
-``OAuthResponseTooLarge``.
+``OAuthResponseTooLarge``. On Linux that is so for the default transports. A transport built on a
+`URLSession` of your own there stops at the limit in time, not in bytes: swift-corelibs-foundation
+reads on while its delegate catches up, and tens of megabytes can arrive first.
 
 ``URLSessionTokenTransport/init()`` and ``URLSessionIntrospectionTransport/init()`` send on a
 session that keeps no cookies, no stored credentials and no cache. `URLSession.shared` keeps

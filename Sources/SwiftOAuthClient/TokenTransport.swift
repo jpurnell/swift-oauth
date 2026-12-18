@@ -196,6 +196,14 @@ extension TokenTransport {
 /// No more than ``OAuthResponseTooLarge/maximumResponseBytes`` of a response body is read. A
 /// longer one cancels the transfer and throws ``OAuthResponseTooLarge``.
 ///
+/// On Linux the default transport, ``init()``, makes its requests on `AsyncHTTPClient`, which
+/// reads the body as it is consumed, so the limit is one in bytes there as it is on Apple
+/// platforms. A request on a session passed to ``init(session:)`` is still made on `URLSession`,
+/// where the limit is counted as the body arrives but swift-corelibs-foundation reads on while
+/// its delegate catches up. The two paths differ in a proxy named in the environment, which
+/// `URLSession` honours and `AsyncHTTPClient` does not, and in that the second sends no
+/// `Accept-Encoding` and undoes no `Content-Encoding`. A failure is a `URLError` on both.
+///
 /// `URLSession` is `Sendable` on every platform this package builds for, and the stored value
 /// is never mutated after init, so this type's `Sendable` conformance is checked, not asserted.
 public struct URLSessionTokenTransport: TokenTransport, Sendable {

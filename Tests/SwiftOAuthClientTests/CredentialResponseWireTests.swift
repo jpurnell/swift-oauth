@@ -32,6 +32,13 @@ struct ResponseSizeWireTests {
     /// the test offers enough that stopping late and not stopping are different results.
     static let offered = 1_024 * limit
 
+    /// How far past the limit the server may get before the connection is gone: the pieces
+    /// already on the wire and in socket buffers, not the lag of a queue. Eight times the
+    /// limit is generous for that and is still under 1% of what was offered. It is what
+    /// "costs a megabyte and no more" has to mean when it is measured: before this, the bar
+    /// here was half of what was offered, which a client reading 500 MiB would have met.
+    static let readAhead = 7 * limit
+
     private static func endpoint(on server: RedirectWireServer) throws -> URL {
         try #require(server.url(path: "/oauth/endpoint"))
     }
@@ -64,7 +71,9 @@ struct ResponseSizeWireTests {
         #expect(refusal?.endpoint == server.origin)
         await server.waitForDisconnect()
         let sent = server.bodyBytesWritten
-        #expect(sent < Self.offered / 2, "the server sent \(sent) of \(Self.offered) bytes")
+        #expect(
+            sent <= Self.limit + Self.readAhead,
+            "the server sent \(sent) of \(Self.offered) bytes; the limit is \(Self.limit)")
         try await server.stop()
     }
 

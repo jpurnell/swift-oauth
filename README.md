@@ -66,7 +66,7 @@ problem, which is what stops each caller reinventing them slightly differently.
 
 ## Installation
 
-Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, `from: "1.1.0"`.
+Add the package by its URL, `https://github.com/jpurnell/swift-oauth.git`, `from: "1.1.1"`.
 
 Then depend on the half you need: `SwiftOAuthProvider` to issue tokens, `SwiftOAuthClient` to
 consume someone else's, `SwiftOAuthMTLS` only for RFC 8705.
@@ -184,7 +184,9 @@ service client has a scope ceiling, and gets no refresh token. Client secrets ar
 hashes.
 
 On the client half, a request that carries a credential follows no redirect, and the answer
-it reads is capped at 1 MiB.
+it reads is capped at 1 MiB. On Linux that cap holds in bytes for the default transports, which
+make their requests on AsyncHTTPClient; a transport built on a `URLSession` of your own there
+stops at the cap in time, and tens of megabytes can arrive first.
 
 The client half can run the device grant end to end — for a command-line tool or a terminal
 session that cannot open a browser. `DeviceAuthorizationClient.signIn(present:)` asks for the
@@ -200,8 +202,8 @@ let tokens = try await client.signIn { authorization in
 What the server sends is checked before it is shown: `https` verification URIs only, and a user
 code with no control or bidirectional-override characters to rewrite the terminal.
 
-**Tests and the gate.** 1046 tests on macOS as `swift test` counts them (a parameterised test counts
-once), on the tree of `1.1.0`; the quality gate runs with no errors and no warnings.
+**Tests and the gate.** 1048 tests on macOS as `swift test` counts them (a parameterised test counts
+once), on the tree of `1.1.1`; the quality gate runs with no errors and no warnings.
 
 **Linux.** CI runs `swift:6.2` and passed all 1040 Linux tests for `1.1.0`, the https loopback ones
 included. ML-DSA proofs cannot be verified on Linux.

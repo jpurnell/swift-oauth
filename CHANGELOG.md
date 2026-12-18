@@ -7,6 +7,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-18
+
+### Fixed
+
+- **On Linux, the 1 MiB limit on a token, refresh, revocation or introspection response now holds in
+  bytes.** It held in time only, and the documentation said "costs a megabyte". `URLSession` in
+  swift-corelibs-foundation hands each received chunk to the delegate as a queued operation and goes
+  on reading; the limit is seen when the queue reaches the chunk that crossed it, and the cancel waits
+  behind the reading. Against a loopback server that never stops sending, on two cores, 10 to 28 MB
+  were written before the connection closed (the test's bar was half of 1 GiB, which is why nothing
+  caught it), and a process measured growing by hundreds of megabytes on a busy machine. The default
+  transports (`URLSessionTokenTransport()`, `URLSessionIntrospectionTransport()`, and so the device
+  authorization client and `OAuthConnection` built on them) now make their requests on
+  `AsyncHTTPClient` on Linux, which hands the body over as a stream read as it is consumed: a chunk is
+  counted before the next is asked for, and the transfer stops at the limit. The same test now
+  requires the server to have written no more than eight times the limit, and passes.
+  - Unchanged: a redirect is refused and named, a declared length over the limit is refused at the
+    headers, nothing is kept between requests, a `401` challenge is the answer it is, and a failure to
+    reach the endpoint is a `URLError`.
+  - Different on Linux: a proxy named in the environment is not used (`URLSession` there asks libcurl,
+    which reads `https_proxy`; `AsyncHTTPClient` does not), and no `Accept-Encoding` is sent, so the
+    limit counts the bytes on the wire.
+  - Not changed: a transport built with `init(session:)` on Linux still uses that session, because
+    its configuration is the caller's to keep, and its limit is still one in time. The documentation
+    says so where it said otherwise.
+  - Apple platforms are untouched, and `SwiftOAuthClient` does not link NIO there. On Linux it now
+    does, through a Linux-only dependency on `AsyncHTTPClient`, which the package already resolved.
+- Four storage tests that waited for a lock on SQLite's default two seconds, and released it after a
+  fraction of one, failed on a machine too loaded to schedule the releasing process in the margin:
+  two cores took the suites from 5 passing runs in 25 to 19. They and the contender process now wait
+  thirty seconds, which is not what they test. The store is unchanged. One test in
+  `OAuthStorageBusyStackingTests` ("A lock released after 0.5 s lets every queued call succeed") still
+  fails in about 1 run in 4 when the suites are pinned to two cores, which is not fixed here; it does
+  not fail on four.
+
+Verified: macOS, every test target passes; the quality gate is clean. Linux (Swift 6.2.4, x86_64, an
+idle 12-core machine): 1042 tests in 191 suites, 20 of 20 full runs pass on four cores, no crash, peak
+memory 165 to 176 MB.
+
 ## [1.1.0] — 2026-12-17
 
 ### Added
@@ -2711,7 +2750,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/jpurnell/swift-oauth/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.0-rc.2...v1.0.0
