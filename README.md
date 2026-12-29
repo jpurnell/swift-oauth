@@ -32,7 +32,8 @@ run SQLite for its tokens, and a test should not touch disk.
 Provider storage ships two ways: `OAuthStorage`, the SQLite store a deployment runs on, and
 `InMemoryOAuthStorage`, which is for tests and single-process use and is **not durable**: a restart
 forgets every client, code and token. `OAuthServer` takes `any OAuthProviderStorage`, so either, or
-your own, can sit behind it. Client storage ships in-memory and encrypted-file.
+your own, can sit behind it. Client storage ships in-memory and encrypted-file; the encrypted file is in
+[SwiftSealedStore](https://github.com/jpurnell/SwiftSealedStore)'s format, and a file an earlier version wrote still opens.
 
 **Two processes on one `oauth.db`.** `OAuthStorage` waits up to `OAuthStorage.defaultBusyTimeout`
 (2 s; the `busyTimeout:` parameter changes it) for another connection's lock, so two server
