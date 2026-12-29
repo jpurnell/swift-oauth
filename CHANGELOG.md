@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-29
+
 ### Changed
 
 - **`EncryptedFileClientStorage` writes SwiftSealedStore's format** (SwiftSealedStore's design,
@@ -2807,7 +2809,8 @@ Nothing is implemented yet. The extraction from SwiftMCPServer is sequenced so t
 SwiftMCPServer's own quality gate acts as the control: if it cannot be made green against the
 extracted package, the extraction was wrong and is reverted rather than patched.
 
-[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/jpurnell/swift-oauth/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/jpurnell/swift-oauth/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/jpurnell/swift-oauth/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/jpurnell/swift-oauth/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jpurnell/swift-oauth/compare/v1.0.1...v1.1.0
