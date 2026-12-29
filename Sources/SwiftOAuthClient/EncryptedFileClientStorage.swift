@@ -1,5 +1,6 @@
 import Foundation
 import Crypto
+import SwiftSealedStore
 #if canImport(os)
 import os
 #endif
@@ -28,10 +29,17 @@ public enum StorageError: Error, Equatable, Sendable {
 ///
 /// ## What is protected, and from what
 ///
-/// Contents are sealed with **AES-GCM**, which authenticates as well as encrypts. That is the
+/// Contents are sealed with **AES-256-GCM**, which authenticates as well as encrypts. That is the
 /// property that matters: a store which merely encrypted would decrypt a tampered file into
 /// plausible nonsense, and a credential store returning plausible nonsense is worse than one
 /// that fails.
+///
+/// The file is in [SwiftSealedStore](https://github.com/jpurnell/SwiftSealedStore)'s format: a
+/// versioned header naming the key by its public ID, a key derived for every write, a key
+/// commitment, and the context `(swift-oauth, client-storage)` bound in, so a value sealed under
+/// the same key for anything else (SwiftMCPClient's registration file sits beside this one) does
+/// not open as credentials. A file an earlier version wrote, `AES.GCM`'s combined form with no
+/// header, still opens under the same key, and the next write moves it to the sealed format.
 ///
 /// The **whole file** is sealed, not each credential — so which providers a user has
 /// connected, and to which accounts, is not readable either. A file of individually-encrypted
@@ -47,6 +55,10 @@ public enum StorageError: Error, Equatable, Sendable {
 /// decision and it belongs to the application. On Apple platforms that means the Keychain;
 /// a server might use its own secrets manager. A key held in the same directory as this file
 /// protects nothing.
+///
+/// Give a random 256-bit key. A key of another size (earlier versions accepted any AES key)
+/// keeps the earlier format: such a file opens and is written exactly as before, without the
+/// header, rotation or context. To rotate keys, use ``init(url:keys:legacyKey:)``.
 public actor EncryptedFileClientStorage: OAuthClientStorage {
 
     /// Logs why a read or write failed.
@@ -61,7 +73,10 @@ public actor EncryptedFileClientStorage: OAuthClientStorage {
     #endif
 
     private let url: URL
-    private let key: SymmetricKey
+    private let format: Format
+
+    /// What the file is for, bound into every seal: `(swift-oauth, client-storage)`.
+    private let context: SealingContext
 
     /// Credentials as last read or written, so the file is not re-opened per lookup.
     private var cache: [String: StoredCredential]?
@@ -77,8 +92,37 @@ public actor EncryptedFileClientStorage: OAuthClientStorage {
     ///   - key: The key to seal them with. See the note above on where it should come from.
     /// - Throws: If the containing directory could not be created.
     public init(url: URL, key: SymmetricKey) throws {
+        if key.bitCount == 256 {
+            // One key serves both: the master for new seals, and the raw AES-GCM key a file an
+            // earlier version wrote opens with. SwiftSealedStore's design accepts this, since the
+            // raw use only ever decrypts.
+            try self.init(
+                url: url, format: .sealed(SealingKeyRing(active: key), legacy: .combinedAESGCM(key: key)))
+        } else {
+            try self.init(url: url, format: .legacy(key))
+        }
+    }
+
+    /// Creates a store over a file, with a key ring for rotation.
+    ///
+    /// New writes are sealed under the ring's active key; a file sealed under one of its retired
+    /// keys opens and is rewritten under the active key at the next write.
+    ///
+    /// - Parameters:
+    ///   - url: Where the credentials live.
+    ///   - keys: The active key and any retired ones, each a random 256-bit key.
+    ///   - legacyKey: The key a file an earlier version wrote was sealed with, while such files
+    ///     should still open; `nil` refuses them as ``StorageError/cannotDecrypt``. It is only
+    ///     ever used to decrypt. Any AES key size.
+    /// - Throws: If the containing directory could not be created.
+    public init(url: URL, keys: SealingKeyRing, legacyKey: SymmetricKey? = nil) throws {
+        try self.init(url: url, format: .sealed(keys, legacy: legacyKey.map { .combinedAESGCM(key: $0) }))
+    }
+
+    private init(url: URL, format: Format) throws {
         self.url = url
-        self.key = key
+        self.format = format
+        self.context = try SealingContext(namespace: "swift-oauth", purpose: "client-storage")
 
         // Created unconditionally: `withIntermediateDirectories` makes it succeed when the
         // directory is already there, and checking first would be a time-of-check race — the
@@ -156,8 +200,7 @@ public actor EncryptedFileClientStorage: OAuthClientStorage {
 
         let plaintext: Data
         do {
-            let box = try AES.GCM.SealedBox(combined: sealed)
-            plaintext = try AES.GCM.open(box, using: key)
+            plaintext = try open(sealed)
         } catch {
             // A wrong key and a tampered file arrive here identically, and both must throw.
             // Returning empty would look like a first run and invite a caller to overwrite a
@@ -198,10 +241,7 @@ public actor EncryptedFileClientStorage: OAuthClientStorage {
         let sealed: Data
         do {
             let plaintext = try encoder.encode(credentials)
-            guard let combined = try AES.GCM.seal(plaintext, using: key).combined else {
-                throw StorageError.cannotWrite
-            }
-            sealed = combined
+            sealed = try seal(plaintext)
             try sealed.write(to: url, options: [.atomic])
         } catch {
             // Every failure here is the same to a caller: nothing durable was written, and
@@ -217,6 +257,39 @@ public actor EncryptedFileClientStorage: OAuthClientStorage {
         // Only after the write succeeded. Updating first would leave this store answering
         // from a state the file does not hold.
         cache = credentials
+    }
+
+    // MARK: - The format
+
+    /// How this store's file is sealed.
+    private enum Format {
+        /// SwiftSealedStore's format, opening a file an earlier version wrote while `legacy` is given.
+        case sealed(SealingKeyRing, legacy: LegacyFormat?)
+        /// The earlier format, kept for a key that is not 256 bits.
+        case legacy(SymmetricKey)
+    }
+
+    /// Opens the file's bytes. Any failure is the caller's to map: every one means the same here.
+    private func open(_ sealed: Data) throws -> Data {
+        switch format {
+        case .sealed(let keys, let legacy):
+            return try SealedValue.open(sealed, context: context, keys: keys, legacy: legacy).plaintext
+        case .legacy(let key):
+            return try AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key)
+        }
+    }
+
+    /// Seals the file's bytes.
+    private func seal(_ plaintext: Data) throws -> Data {
+        switch format {
+        case .sealed(let keys, _):
+            return try SealedValue.seal(plaintext, context: context, keys: keys)
+        case .legacy(let key):
+            guard let combined = try AES.GCM.seal(plaintext, using: key).combined else {
+                throw StorageError.cannotWrite
+            }
+            return combined
+        }
     }
 
     /// Rebuilds a connection identifier from its stored key.

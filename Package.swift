@@ -96,7 +96,11 @@ let package = Package(
         // Test support only: spawns the second process of the two-process busy-timeout test, with
         // the bound and the pipe draining that `bounded-io` requires of a subprocess. No product
         // names it, so no consumer links it.
-        .package(url: "https://github.com/jpurnell/swift-process-kernel.git", from: "1.1.0")
+        .package(url: "https://github.com/jpurnell/swift-process-kernel.git", from: "1.1.0"),
+        // The credential file's format: a versioned header with the key's ID, a key derived per
+        // write, a key commitment and the context (swift-oauth, client-storage). SwiftSealedStore's
+        // design, migration #1. It brings SwiftSecureFileStore into the graph; nothing here uses it.
+        .package(url: "https://github.com/jpurnell/SwiftSealedStore.git", from: "1.0.0")
     ],
     targets: [
         // Models, errors, grant types, PKCE. No behaviour beyond value types and
@@ -164,6 +168,7 @@ let package = Package(
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SwiftSigning", package: "SwiftSigning"),
                 .product(name: "SwiftSigningCrypto", package: "SwiftSigning"),
+                .product(name: "SwiftSealedStore", package: "SwiftSealedStore"),
                 // Linux only: `URLSession` there reads on past the response size limit, so the
                 // default session's requests are made on AsyncHTTPClient; see
                 // `CredentialRequestLinux.swift`. Through a target of its own, because a
@@ -252,7 +257,10 @@ let package = Package(
         ),
         .testTarget(
             name: "SwiftOAuthClientTests",
-            dependencies: ["SwiftOAuthClient", "RedirectWireStub"],
+            dependencies: [
+                "SwiftOAuthClient", "RedirectWireStub",
+                .product(name: "SwiftSealedStore", package: "SwiftSealedStore")
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         )
     ]

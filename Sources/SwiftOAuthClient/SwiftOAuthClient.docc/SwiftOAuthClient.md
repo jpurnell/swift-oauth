@@ -47,8 +47,11 @@ revocation.
 ``OAuthClientStorage`` says *what* must be persisted, not where. Two implementations
 ship: ``InMemoryClientStorage`` for tests, and ``EncryptedFileClientStorage`` for
 applications that should not make a user authorize again after a restart. The latter
-encrypts the whole file under AES-GCM, so *which* providers a user has connected is not
-readable either, and a wrong key or a tampered file throws rather than reading as empty —
+encrypts the whole file under AES-256-GCM in SwiftSealedStore's format (a header naming the key,
+a key derived per write, the context `(swift-oauth, client-storage)`), so *which* providers a user
+has connected is not readable either, a key can be rotated with
+``EncryptedFileClientStorage/init(url:keys:legacyKey:)``, and a wrong key, another context or a
+tampered file throws rather than reading as empty —
 an empty read looks like a first run, and a first run invites a caller to overwrite a
 file it could not read.
 

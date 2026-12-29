@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`EncryptedFileClientStorage` writes SwiftSealedStore's format** (SwiftSealedStore's design,
+  migration #1). The file gains a versioned header naming the key by its public ID, a key derived
+  for every write, a key commitment, and the context `(swift-oauth, client-storage)`, so a value
+  sealed under the same key for something else, such as SwiftMCPClient's registration file beside
+  it, no longer opens as credentials (it throws `cannotDecrypt`; before, it failed only at decode).
+  **A file an earlier version wrote still opens** under the same key, and the next write moves it
+  to the new format; reading alone rewrites nothing. `init(url:key:)` is unchanged for a 256-bit
+  key. **A key of another size keeps the earlier format**, read and written as before: earlier
+  versions accepted any AES key, and the sealed format needs a random 256-bit master, so such a
+  caller is not broken by upgrading and gets no header, rotation or context until it moves to a
+  256-bit key. An earlier version cannot read a file this one wrote.
+- New dependency: SwiftSealedStore `from: "1.0.0"`, which brings SwiftSecureFileStore 1.2.0 into the
+  graph; no existing pin moved.
+
+### Added
+
+- **`EncryptedFileClientStorage.init(url:keys:legacyKey:)`**, for key rotation: a
+  `SealingKeyRing`'s active key seals, its retired keys still open, and a file under a retired key
+  is rewritten under the active key at the next write. `legacyKey` opens a file an earlier version
+  wrote (any AES key size, only ever used to decrypt); without it, such a file is `cannotDecrypt`.
+- `SealedFormatStorageTests`: 8 tests. Legacy files are made with `AES.GCM.seal(_:using:).combined`
+  directly and the sealed format's first bytes checked against SwiftSealedStore's magic; three
+  deliberate breaks (no legacy path, the 256-bit check, the context's purpose) each fail them.
+
 ## [1.1.2] — 2026-12-18
 
 ### Fixed
