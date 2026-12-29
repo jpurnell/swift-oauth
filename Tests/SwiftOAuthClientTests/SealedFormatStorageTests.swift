@@ -117,11 +117,11 @@ struct SealedFormatStorageTests {
     func keyRingWithLegacyKeyOpensLegacy() async throws {
         let location = temporaryFile()
         defer { try? FileManager.default.removeItem(at: location) }
-        let legacy = SymmetricKey(data: Data(repeating: 0x07, count: 16))
-        try writeLegacyFile(at: location, credentials: ["acme/test/123": credential(access: "legacy-token")], key: legacy)
+        let legacy = Data(repeating: 0x07, count: 16)
+        try writeLegacyFile(at: location, credentials: ["acme/test/123": credential(access: "legacy-token")], key: SymmetricKey(data: legacy))
 
         let storage = try EncryptedFileClientStorage(
-            url: location, keys: SealingKeyRing(active: fixedKey()), legacyKey: legacy)
+            url: location, keys: SealingKeyRing(active: fixedKey()), legacyKey: SymmetricKey(data: legacy))
         #expect(try await storage.credential(for: .testConnection)?.accessToken == "legacy-token")
     }
 
@@ -131,14 +131,16 @@ struct SealedFormatStorageTests {
     func shortKeyKeepsLegacyFormat() async throws {
         let location = temporaryFile()
         defer { try? FileManager.default.removeItem(at: location) }
-        let short = SymmetricKey(data: Data(repeating: 0x05, count: 16))
+        // Bytes, and a key built at each use: a `SymmetricKey` handed to the store and used again
+        // after an `await` is a data race on Linux, where it is not `Sendable`.
+        let short = Data(repeating: 0x05, count: 16)
 
-        let storage = try EncryptedFileClientStorage(url: location, key: short)
+        let storage = try EncryptedFileClientStorage(url: location, key: SymmetricKey(data: short))
         try await storage.store(credential(access: "short-key"), for: .testConnection)
 
         let raw = try Data(contentsOf: location)
         #expect(Array(raw.prefix(6)) != Self.sealedMagic)
-        let plaintext = try AES.GCM.open(AES.GCM.SealedBox(combined: raw), using: short)
+        let plaintext = try AES.GCM.open(AES.GCM.SealedBox(combined: raw), using: SymmetricKey(data: short))
         let decoded = try JSONDecoder().decode([String: StoredCredential].self, from: plaintext)
         #expect(decoded["acme/test/123"]?.accessToken == "short-key")
     }
